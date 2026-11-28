@@ -111,18 +111,12 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
   }, []);
 
   const allowChatWrite = canSendMessage(session);
-  const allowCreateOffer = session ? (session.role === 'admin' || session.role === 'vendor') : false;
+  const allowCreateOffer = canRespondToRfq(session);
   const allowRfqCreate = canCreateRfq(session);
   const allowBuyerOrder = canBuy(session);
 
   const selectedId = activeConversationId || conversations[0]?.conversationId || null;
   const activeConv = conversations.find((c) => c.conversationId === selectedId) || null;
-
-  // If viewer is vendor, show buyer name instead of shop name in header
-  const isUserVendor = session?.role === 'vendor' || session?.shopId;
-  const displayPartnerName = isUserVendor
-    ? (activeConv?.buyerName || 'Acheteur')
-    : (activeConv?.shopName || 'Grossiste');
 
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();

@@ -1586,8 +1586,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                         const file = e.target.files?.[0];
                         e.target.value = '';
                         if (!file) return;
-                        const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-                        const res = await uploadSignedMediaWithProgress(file, isPdf ? 'raw' : 'image', 'cert');
+                        const res = await uploadSignedMediaWithProgress(file, 'image', 'cert');
                         if (res.ok) setRccmUrl(res.url);
                       }}
                     />
@@ -1603,8 +1602,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                         const file = e.target.files?.[0];
                         e.target.value = '';
                         if (!file) return;
-                        const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-                        const res = await uploadSignedMediaWithProgress(file, isPdf ? 'raw' : 'image', 'cert');
+                        const res = await uploadSignedMediaWithProgress(file, 'image', 'cert');
                         if (res.ok) setNiuUrl(res.url);
                       }}
                     />
