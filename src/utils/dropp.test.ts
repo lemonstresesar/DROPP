@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatFcfa, formatCompactCount, getUnitPriceForQty } from './formatters';
 import { buildCloudinaryMediaUrl } from './cloudinary';
+import { buildDroppPath, parseDroppRoute, routeToNavTab } from './routing';
 import {
   canQueueActionOffline,
   enqueueOfflineAction,
@@ -9,16 +10,38 @@ import {
   getRetryableActions,
 } from './offlineQueue';
 import {
+  MAX_COMPARATOR_ITEMS,
+  POST_TOMBSTONE_MS,
+  REFERRAL_BONUS_FCFA,
   calculateVendorShippingFcfa,
   canBuyerCancelOrder,
   canBuyerDisputeOrder,
+  canReducePostPrice,
+  computeCommissionSplit,
+  computeReferralDiscountFcfa,
   filterAndSortMarketPosts,
   groupCartByVendor,
+  isPostDeleted,
+  isPostInTombstoneWindow,
   processMultiVendorCheckout,
   qualifiesForReferralReward,
   resolveEscrowOnDispute,
 } from './commerce';
-import type { FeedPost, LocalCartPreviewItem, OrderRecord, ShopProfile } from '../types/dropp';
+import {
+  canAccessAdmin,
+  canBuy,
+  canCreateRfq,
+  canLikeAndComment,
+  canManageOwnSalesOrders,
+  canModerate,
+  canPublishPostOrStory,
+  canRequestVendorKyc,
+  canRespondToRfq,
+  canUseWalletAndReferral,
+  canViewFeedAndMarket,
+  canViewOwnSalesOrders,
+} from './permissions';
+import type { FeedPost, LocalCartPreviewItem, OrderRecord, ShopProfile, UserSession } from '../types/dropp';
 
 test('formatFcfa formats Cameroonian currency with spaces and FCFA suffix', () => {
   assert.equal(formatFcfa(12500), '12 500 FCFA');
@@ -61,6 +84,38 @@ test('buildCloudinaryMediaUrl caps to 480p on slow/data-saver and 720p max on 4g
     buildCloudinaryMediaUrl(cloud, { dataSaver: false, effectiveType: '4g' }),
     'https://res.cloudinary.com/demo/video/upload/f_auto,q_auto:good,h_720,c_limit/v123/sample.mp4'
   );
+});
+
+test('routing utility parses and builds all canonical DROPP routes cleanly', () => {
+  assert.deepEqual(parseDroppRoute('/', ''), { route: 'feed', shopId: null, postId: null });
+  assert.deepEqual(parseDroppRoute('/', '?post=post-03'), { route: 'feed', shopId: null, postId: 'post-03' });
+  assert.deepEqual(parseDroppRoute('/marche/', ''), { route: 'market', shopId: null, postId: null });
+  assert.deepEqual(parseDroppRoute('/messages', ''), { route: 'messages', shopId: null, postId: null });
+  assert.deepEqual(parseDroppRoute('/profil', ''), { route: 'profile', shopId: null, postId: null });
+  assert.deepEqual(parseDroppRoute('/admin', ''), { route: 'admin', shopId: null, postId: null });
+  assert.deepEqual(parseDroppRoute('/vendeur', ''), { route: 'vendor', shopId: null, postId: null });
+  assert.deepEqual(parseDroppRoute('/boutique/shop-akwa-mode/', ''), {
+    route: 'shop',
+    shopId: 'shop-akwa-mode',
+    postId: null,
+  });
+
+  assert.equal(buildDroppPath({ route: 'market' }), '/marche');
+  assert.equal(buildDroppPath({ route: 'shop', shopId: 'shop-1' }), '/boutique/shop-1');
+  assert.equal(buildDroppPath({ route: 'feed', postId: 'post-01' }), '/?post=post-01');
+  assert.equal(routeToNavTab('admin'), 'profile');
+  assert.equal(routeToNavTab('market'), 'market');
+});
+
+test('computeCommissionSplit computes platform fee and net vendor payout cleanly', () => {
+  const split = computeCommissionSplit(100000, 3500, 5);
+  assert.equal(split.commissionRatePercent, 5);
+  assert.equal(split.commissionFcfa, 5000);
+  assert.equal(split.netVendorFcfa, 98500);
+
+  const zeroCap = computeCommissionSplit(50000, 1500, 50);
+  assert.equal(zeroCap.commissionRatePercent, 30);
+  assert.equal(zeroCap.commissionFcfa, 15000);
 });
 
 test('offlineQueue blocks offline order/payment actions and deduplicates pending toggles', () => {
@@ -114,7 +169,7 @@ test('multi-vendor cart grouping calculates per-vendor subtotals and Cameroon ti
       variantLabel: 'M',
       qty: 2,
       unitPriceFcfa: 15000,
-      posterUrl: '/x.jpg',
+      posterUrl: '/x.webp',
     },
     {
       postId: 'p2',
@@ -126,7 +181,7 @@ test('multi-vendor cart grouping calculates per-vendor subtotals and Cameroon ti
       variantLabel: 'Noir',
       qty: 5,
       unitPriceFcfa: 12000,
-      posterUrl: '/y.jpg',
+      posterUrl: '/y.webp',
     },
   ];
 
@@ -160,7 +215,6 @@ test('checkout splits global order into sub-orders, enforces escrow, and prevent
     },
   ];
 
-  // Insufficient wallet
   const failWallet = processMultiVendorCheckout({
     idempotencyKey: 'key-1',
     processedKeys: [],
@@ -177,7 +231,6 @@ test('checkout splits global order into sub-orders, enforces escrow, and prevent
   assert.equal(failWallet.ok, false);
   assert.equal(failWallet.reason, 'insufficient_wallet');
 
-  // Successful wallet checkout
   const successWallet = processMultiVendorCheckout({
     idempotencyKey: 'key-2',
     processedKeys: [],
@@ -196,7 +249,6 @@ test('checkout splits global order into sub-orders, enforces escrow, and prevent
   assert.equal(successWallet.walletDeltaFcfa, -95000);
   assert.equal(successWallet.escrowDeltaFcfa, 95000);
 
-  // Double-debit idempotency check
   const duplicate = processMultiVendorCheckout({
     idempotencyKey: 'key-2',
     processedKeys: ['key-2'],
@@ -213,7 +265,6 @@ test('checkout splits global order into sub-orders, enforces escrow, and prevent
   assert.equal(duplicate.ok, false);
   assert.equal(duplicate.reason, 'duplicate_attempt');
 
-  // Simulated Mobile Money failure creates awaiting_payment orders with 0 debit
   const momoFail = processMultiVendorCheckout({
     idempotencyKey: 'key-3',
     processedKeys: [],
@@ -361,3 +412,167 @@ test('market filterAndSortMarketPosts filters by price/moq/neighborhood and boos
   assert.equal(filteredMoq.length, 1);
   assert.equal(filteredMoq[0].postId, 'p2');
 });
+
+test('permissions matrix strictly enforces rights across visitor, client, pending, approved, suspended, and admin', () => {
+  const makeSession = (patch: Partial<UserSession>): UserSession => ({
+    uid: 'u-1',
+    email: 'u1@example.com',
+    displayName: 'User',
+    role: 'client',
+    vendorStatus: 'none',
+    isCertified: false,
+    city: 'Douala',
+    neighborhood: 'Akwa',
+    walletBalanceFcfa: 0,
+    pendingEscrowFcfa: 0,
+    referralCode: 'DROPP-U1',
+    emailVerified: true,
+    ...patch,
+  });
+
+  const visitor = null;
+  const client = makeSession({ role: 'client', vendorStatus: 'none' });
+  const pendingVendor = makeSession({ role: 'vendor', vendorStatus: 'pending' });
+  const approvedVendor = makeSession({ role: 'vendor', vendorStatus: 'approved', shopId: 'shop-1' });
+  const suspendedVendor = makeSession({ role: 'vendor', vendorStatus: 'suspended', shopId: 'shop-1' });
+  const admin = makeSession({ role: 'admin', vendorStatus: 'none', shopId: undefined });
+
+  for (const s of [visitor, client, pendingVendor, approvedVendor, suspendedVendor, admin]) {
+    assert.equal(canViewFeedAndMarket(s), true);
+  }
+
+  assert.equal(canLikeAndComment(visitor), false);
+  assert.equal(canLikeAndComment(client), true);
+  assert.equal(canLikeAndComment(pendingVendor), true);
+  assert.equal(canLikeAndComment(approvedVendor), true);
+  assert.equal(canLikeAndComment(suspendedVendor), false);
+  assert.equal(canLikeAndComment(admin), false);
+  assert.equal(canModerate(admin), true);
+  assert.equal(canModerate(approvedVendor), false);
+
+  assert.equal(canBuy(visitor), false);
+  assert.equal(canBuy(client), true);
+  assert.equal(canBuy(pendingVendor), true);
+  assert.equal(canBuy(approvedVendor), true);
+  assert.equal(canBuy(suspendedVendor), false);
+  assert.equal(canBuy(admin), false);
+  assert.equal(canCreateRfq(admin), false);
+  assert.equal(canCreateRfq(suspendedVendor), false);
+
+  assert.equal(canPublishPostOrStory(visitor), false);
+  assert.equal(canPublishPostOrStory(client), false);
+  assert.equal(canPublishPostOrStory(pendingVendor), false);
+  assert.equal(canPublishPostOrStory(approvedVendor), true);
+  assert.equal(canPublishPostOrStory(suspendedVendor), false);
+  assert.equal(canPublishPostOrStory(admin), false);
+  assert.equal(canRespondToRfq(approvedVendor), true);
+  assert.equal(canRespondToRfq(admin), false);
+  assert.equal(canRespondToRfq(suspendedVendor), false);
+
+  assert.equal(canViewOwnSalesOrders(approvedVendor), true);
+  assert.equal(canManageOwnSalesOrders(approvedVendor), true);
+  assert.equal(canViewOwnSalesOrders(suspendedVendor), true);
+  assert.equal(canManageOwnSalesOrders(suspendedVendor), false);
+  assert.equal(canViewOwnSalesOrders(admin), false);
+
+  assert.equal(canRequestVendorKyc(visitor), false);
+  assert.equal(canRequestVendorKyc(client), true);
+  assert.equal(canRequestVendorKyc(pendingVendor), false);
+  assert.equal(canRequestVendorKyc(approvedVendor), false);
+  assert.equal(canRequestVendorKyc(suspendedVendor), false);
+  assert.equal(canRequestVendorKyc(admin), false);
+
+  assert.equal(canAccessAdmin(admin), true);
+  assert.equal(canAccessAdmin(client), false);
+  assert.equal(canUseWalletAndReferral(admin), false);
+  assert.equal(canUseWalletAndReferral(client), true);
+  assert.equal(canUseWalletAndReferral(approvedVendor), true);
+});
+
+test('downward-only price reduction, 14-day tombstone window, and zero-stock catalog exclusion (#24, #47)', () => {
+  assert.equal(canReducePostPrice(15000, 12000), true);
+  assert.equal(canReducePostPrice(15000, 15000), false);
+  assert.equal(canReducePostPrice(15000, 18000), false);
+  assert.equal(canReducePostPrice(15000, 400), false);
+
+  const now = Date.parse('2026-11-28T12:00:00Z');
+  const activePost = { postId: 'p-live', status: 'published' } as FeedPost;
+  const tombstonedPost = {
+    postId: 'p-del',
+    status: 'published',
+    deletedAt: '2026-11-20T12:00:00Z',
+    tombstoneUntil: new Date(Date.parse('2026-11-20T12:00:00Z') + POST_TOMBSTONE_MS).toISOString(),
+  } as FeedPost;
+  const expiredTombstone = {
+    postId: 'p-old-del',
+    status: 'published',
+    deletedAt: '2026-11-01T12:00:00Z',
+    tombstoneUntil: new Date(Date.parse('2026-11-01T12:00:00Z') + POST_TOMBSTONE_MS).toISOString(),
+  } as FeedPost;
+
+  assert.equal(isPostDeleted(activePost), false);
+  assert.equal(isPostDeleted(tombstonedPost), true);
+  assert.equal(isPostInTombstoneWindow(tombstonedPost, now), true);
+  assert.equal(isPostInTombstoneWindow(expiredTombstone, now), false);
+
+  const marketResults = filterAndSortMarketPosts(
+    [
+      { ...activePost, title: 'Live', description: 'Ok', shopName: 'S', shopCertified: true, city: 'Douala', neighborhood: 'Akwa', category: 'Mode', priceFcfa: 5000, moq: 2, rating: 4.5, likesCount: 10 },
+      { ...tombstonedPost, title: 'Deleted', description: 'Scam', shopName: 'S', shopCertified: false, city: 'Douala', neighborhood: 'Akwa', category: 'Mode', priceFcfa: 5000, moq: 2, rating: 4.5, likesCount: 10 },
+    ],
+    {
+      query: '',
+      category: 'ALL',
+      city: 'ALL',
+      neighborhood: 'ALL',
+      certifiedOnly: false,
+      minPriceFcfa: null,
+      maxPriceFcfa: null,
+      maxMoq: null,
+      minRating: 0,
+      sortBy: 'recommended',
+      likedIds: [],
+      recentlyViewedIds: [],
+    }
+  );
+  assert.equal(marketResults.length, 1);
+  assert.equal(marketResults[0].postId, 'p-live');
+});
+
+test('referral 5000 FCFA bonus, -5% first-order discount, partial dispute split, carrier shipping, and comparator cap (#45, #46, #49, #52)', () => {
+  assert.equal(REFERRAL_BONUS_FCFA, 5000);
+  assert.equal(MAX_COMPARATOR_ITEMS, 3);
+  assert.equal(computeReferralDiscountFcfa(100000, 'DROPP-AKWA1', false), 5000);
+  assert.equal(computeReferralDiscountFcfa(100000, 'DROPP-AKWA1', true), 0);
+  assert.equal(computeReferralDiscountFcfa(100000, '', false), 0);
+
+  assert.equal(
+    calculateVendorShippingFcfa(40000, 'Douala', 'Yaoundé', { carrierId: 'retrait_depot' }),
+    0
+  );
+  assert.equal(
+    calculateVendorShippingFcfa(40000, 'Douala', 'Yaoundé', { carrierId: 'finexs', weightKg: 35 }),
+    3500
+  );
+
+  const partial = resolveEscrowOnDispute(
+    {
+      disputeId: 'LIT-99',
+      orderId: 'CMD-99',
+      buyerId: 'u1',
+      buyerName: 'Client',
+      shopId: 's1',
+      shopName: 'Shop',
+      reason: 'Colis incomplet',
+      amountHeldFcfa: 100000,
+      status: 'open',
+      createdAt: '2026-11-27T10:00:00Z',
+    },
+    'resolved_partial',
+    30
+  );
+  assert.equal(partial.buyerWalletCreditFcfa, 30000);
+  assert.equal(partial.vendorGrossReleaseFcfa, 70000);
+  assert.equal(partial.orderStatus, 'delivered');
+});
+

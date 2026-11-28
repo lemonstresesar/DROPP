@@ -6,38 +6,124 @@ import type {
   MarketSortOption,
   OrderRecord,
   PaymentMethod,
+  ShippingCarrierId,
   ShopProfile,
   VendorCartGroup,
 } from '../types/dropp';
 
-export const REFERRAL_BONUS_FCFA = 500;
+export const REFERRAL_BONUS_FCFA = 5000;
+export const REFERRAL_FIRST_ORDER_DISCOUNT_PERCENT = 5;
+export const DEFAULT_COMMISSION_PERCENT = 5;
 export const DISPUTE_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const POST_TOMBSTONE_MS = 14 * 24 * 60 * 60 * 1000;
+export const MAX_COMPARATOR_ITEMS = 3;
+
+export function computeCommissionSplit(
+  subtotalFcfa: number,
+  shippingFeeFcfa: number,
+  commissionPercent: number = DEFAULT_COMMISSION_PERCENT
+): {
+  commissionRatePercent: number;
+  commissionFcfa: number;
+  netVendorFcfa: number;
+} {
+  const safeRate = Math.max(0, Math.min(30, Number.isFinite(commissionPercent) ? commissionPercent : DEFAULT_COMMISSION_PERCENT));
+  const safeSubtotal = Math.max(0, Math.round(subtotalFcfa));
+  const safeShipping = Math.max(0, Math.round(shippingFeeFcfa));
+  const commissionFcfa = Math.round((safeSubtotal * safeRate) / 100);
+  const netVendorFcfa = Math.max(0, safeSubtotal + safeShipping - commissionFcfa);
+  return {
+    commissionRatePercent: safeRate,
+    commissionFcfa,
+    netVendorFcfa,
+  };
+}
+
+export function computeReferralDiscountFcfa(
+  subtotalFcfa: number,
+  referredByCode?: string,
+  hasCompletedFirstOrder?: boolean
+): number {
+  if (subtotalFcfa <= 0) return 0;
+  if (!referredByCode || !referredByCode.trim().toUpperCase().startsWith('DROPP-')) return 0;
+  if (hasCompletedFirstOrder) return 0;
+  return Math.round((subtotalFcfa * REFERRAL_FIRST_ORDER_DISCOUNT_PERCENT) / 100);
+}
+
+export function canReducePostPrice(oldPriceFcfa: number, newPriceFcfa: number): boolean {
+  if (!Number.isFinite(oldPriceFcfa) || !Number.isFinite(newPriceFcfa)) return false;
+  const oldP = Math.round(oldPriceFcfa);
+  const newP = Math.round(newPriceFcfa);
+  return newP >= 500 && newP < oldP;
+}
+
+export function isPostDeleted(
+  post: Pick<FeedPost, 'deletedAt' | 'tombstoneUntil'> | null | undefined
+): boolean {
+  return Boolean(post?.deletedAt || post?.tombstoneUntil);
+}
+
+export function isPostInTombstoneWindow(
+  post: Pick<FeedPost, 'deletedAt' | 'tombstoneUntil'> | null | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!post?.deletedAt) return false;
+  if (post.tombstoneUntil) {
+    const untilMs = Date.parse(post.tombstoneUntil);
+    if (!Number.isNaN(untilMs)) {
+      return nowMs <= untilMs;
+    }
+  }
+  const deletedMs = Date.parse(post.deletedAt);
+  if (Number.isNaN(deletedMs)) return true;
+  return nowMs - deletedMs <= POST_TOMBSTONE_MS;
+}
 
 /**
- * Tiered Cameroon shipping rules:
- * - Free shipping from 150 000 FCFA subtotal per vendor
+ * Tiered Cameroon shipping rules with optional carrier & weight support:
+ * - Retrait dépôt (warehouse pickup): 0 FCFA
+ * - Free shipping from 150 000 FCFA subtotal per vendor (standard carrier/courier)
  * - Same city (Douala->Douala or Yaounde->Yaounde): 1 500 FCFA (< 50 000) or 2 000 FCFA (>= 50 000)
  * - Inter-city / other cities: 2 500 FCFA (< 50 000) or 3 500 FCFA (>= 50 000)
+ * - Weight surcharge (+500 FCFA per 15 kg block above 15 kg) when weightKg is supplied
  */
 export function calculateVendorShippingFcfa(
   subtotalFcfa: number,
   shopCity: string,
-  deliveryCity: string
+  deliveryCity: string,
+  options?: {
+    carrierId?: ShippingCarrierId;
+    weightKg?: number;
+  }
 ): number {
   if (subtotalFcfa <= 0) return 0;
-  if (subtotalFcfa >= 150000) return 0;
+  if (options?.carrierId === 'retrait_depot') return 0;
+
+  const weightKg = Math.max(0, Number(options?.weightKg || 0));
+  const weightSurcharge = weightKg > 15 ? Math.ceil((weightKg - 15) / 15) * 500 : 0;
+
+  if (subtotalFcfa >= 150000 && weightSurcharge === 0) return 0;
+
   const sameCity =
     shopCity.trim().toLowerCase() === deliveryCity.trim().toLowerCase();
-  if (sameCity) {
-    return subtotalFcfa >= 50000 ? 2000 : 1500;
+
+  let baseFee: number;
+  if (options?.carrierId === 'finexs' || options?.carrierId === 'danay' || options?.carrierId === 'touristique') {
+    baseFee = sameCity ? 2000 : subtotalFcfa >= 50000 ? 3500 : 2500;
+  } else if (sameCity) {
+    baseFee = subtotalFcfa >= 50000 ? 2000 : 1500;
+  } else {
+    baseFee = subtotalFcfa >= 50000 ? 3500 : 2500;
   }
-  return subtotalFcfa >= 50000 ? 3500 : 2500;
+
+  return (subtotalFcfa >= 150000 ? 0 : baseFee) + weightSurcharge;
 }
 
 export function groupCartByVendor(
   items: LocalCartPreviewItem[],
   shops: ShopProfile[],
-  deliveryCity: string
+  deliveryCity: string,
+  carrierMap?: Record<string, ShippingCarrierId>
 ): VendorCartGroup[] {
   const map = new Map<string, LocalCartPreviewItem[]>();
   for (const item of items) {
@@ -55,10 +141,16 @@ export function groupCartByVendor(
       (sum, item) => sum + item.unitPriceFcfa * item.qty,
       0
     );
+    const totalWeightKg = vendorItems.reduce(
+      (sum, item) => sum + (item.weightKg || 0) * item.qty,
+      0
+    );
+    const carrierId = carrierMap?.[shopId];
     const shippingFeeFcfa = calculateVendorShippingFcfa(
       subtotalFcfa,
       shopCity,
-      deliveryCity
+      deliveryCity,
+      carrierId || totalWeightKg > 0 ? { carrierId, weightKg: totalWeightKg } : undefined
     );
     groups.push({
       shopId,
@@ -67,6 +159,7 @@ export function groupCartByVendor(
       items: vendorItems,
       subtotalFcfa,
       shippingFeeFcfa,
+      carrierId,
       totalFcfa: subtotalFcfa + shippingFeeFcfa,
     });
   }
@@ -157,6 +250,7 @@ export function processMultiVendorCheckout(input: CheckoutInput): CheckoutResult
       shippingFeeFcfa: g.shippingFeeFcfa,
       totalFcfa: g.totalFcfa,
       paymentMethod: input.paymentMethod,
+      isSimulatedPayment: true,
       escrowStatus: 'held',
       status: 'awaiting_payment',
       deliveryCity: input.deliveryCity.trim(),
@@ -187,6 +281,7 @@ export function processMultiVendorCheckout(input: CheckoutInput): CheckoutResult
     shippingFeeFcfa: g.shippingFeeFcfa,
     totalFcfa: g.totalFcfa,
     paymentMethod: input.paymentMethod,
+    isSimulatedPayment: true,
     escrowStatus: 'held',
     status: 'pending',
     deliveryCity: input.deliveryCity.trim(),
@@ -222,11 +317,13 @@ export function canBuyerDisputeOrder(
 
 export function resolveEscrowOnDispute(
   dispute: DisputeRecord,
-  decision: 'resolved_buyer' | 'resolved_vendor'
+  decision: 'resolved_buyer' | 'resolved_vendor' | 'resolved_partial',
+  splitBuyerPercent: number = 50
 ): {
   escrowStatus: 'refunded' | 'released';
   orderStatus: 'cancelled' | 'delivered';
   buyerWalletCreditFcfa: number;
+  vendorGrossReleaseFcfa: number;
   escrowReleaseFcfa: number;
 } {
   if (decision === 'resolved_buyer') {
@@ -234,6 +331,19 @@ export function resolveEscrowOnDispute(
       escrowStatus: 'refunded',
       orderStatus: 'cancelled',
       buyerWalletCreditFcfa: dispute.amountHeldFcfa,
+      vendorGrossReleaseFcfa: 0,
+      escrowReleaseFcfa: dispute.amountHeldFcfa,
+    };
+  }
+  if (decision === 'resolved_partial') {
+    const safePct = Math.max(1, Math.min(99, Math.round(splitBuyerPercent)));
+    const buyerRefund = Math.round((dispute.amountHeldFcfa * safePct) / 100);
+    const vendorGross = Math.max(0, dispute.amountHeldFcfa - buyerRefund);
+    return {
+      escrowStatus: 'released',
+      orderStatus: 'delivered',
+      buyerWalletCreditFcfa: buyerRefund,
+      vendorGrossReleaseFcfa: vendorGross,
       escrowReleaseFcfa: dispute.amountHeldFcfa,
     };
   }
@@ -241,6 +351,7 @@ export function resolveEscrowOnDispute(
     escrowStatus: 'released',
     orderStatus: 'delivered',
     buyerWalletCreditFcfa: 0,
+    vendorGrossReleaseFcfa: dispute.amountHeldFcfa,
     escrowReleaseFcfa: dispute.amountHeldFcfa,
   };
 }
@@ -263,6 +374,8 @@ export interface MarketFilterParams {
   city: 'ALL' | 'Douala' | 'Yaoundé';
   neighborhood: string;
   certifiedOnly: boolean;
+  sampleOnly?: boolean;
+  containerArrivalOnly?: boolean;
   minPriceFcfa: number | null;
   maxPriceFcfa: number | null;
   maxMoq: number | null;
@@ -285,6 +398,7 @@ export function filterAndSortMarketPosts(
 
   const filtered = posts.filter((p) => {
     if (p.status !== 'published') return false;
+    if (isPostDeleted(p)) return false;
     if (params.category !== 'ALL' && p.category !== params.category) return false;
     if (params.city !== 'ALL' && p.city !== params.city) return false;
     if (
@@ -294,6 +408,8 @@ export function filterAndSortMarketPosts(
       return false;
     }
     if (params.certifiedOnly && !p.shopCertified) return false;
+    if (params.sampleOnly && !p.samplePriceFcfa && !p.hasSample) return false;
+    if (params.containerArrivalOnly && !p.isContainerArrival) return false;
     if (params.minPriceFcfa !== null && p.priceFcfa < params.minPriceFcfa) return false;
     if (params.maxPriceFcfa !== null && p.priceFcfa > params.maxPriceFcfa) return false;
     if (params.maxMoq !== null && p.moq > params.maxMoq) return false;
@@ -319,7 +435,6 @@ export function filterAndSortMarketPosts(
     if (params.sortBy === 'moq_asc') return a.moq - b.moq || a.priceFcfa - b.priceFcfa;
     if (params.sortBy === 'popular') return b.likesCount - a.likesCount;
 
-    // 'recommended': boost matching categories from likes/views + certification + likes
     const scoreA =
       (likedCategories.has(a.category) ? 2000 : 0) +
       (a.shopCertified ? 600 : 0) +

@@ -7,44 +7,107 @@ import {
   Check,
   Gift,
   HelpCircle,
+  Lock,
+  MapPin,
   Package,
+  Plus,
+  Printer,
   RefreshCw,
   ShieldCheck,
   Star,
+  Trash2,
+  Truck,
+  Upload,
   Wallet,
+  X,
 } from 'lucide-react';
 import type { DroppDictionary } from '../i18n/translations';
 import type {
   AppNotification,
+  DeliveryHub,
+  DisputeRecord,
   NotificationPrefs,
   OrderRecord,
+  PaymentMethod,
+  SavedMoMoAccount,
   UserSession,
   WalletTransaction,
+  WithdrawalRequestRecord,
 } from '../types/dropp';
+import { uploadSignedMediaWithProgress } from '../utils/cloudinary';
 import { canBuyerCancelOrder, canBuyerDisputeOrder } from '../utils/commerce';
 import { formatFcfa } from '../utils/formatters';
+import { canBuy, canUseWalletAndReferral } from '../utils/permissions';
 
 interface WalletAndOrdersPanelProps {
   t: DroppDictionary;
   section: 'orders' | 'wallet' | 'notifs';
   session: UserSession;
   isOnline: boolean;
+  isPremiumShop?: boolean;
   orders: OrderRecord[];
   transactions: WalletTransaction[];
+  withdrawalRequests: WithdrawalRequestRecord[];
   notifications: AppNotification[];
   notifPrefs: NotificationPrefs;
   appRating: number;
   onCancelOrder: (orderId: string) => void;
-  onConfirmDelivery: (orderId: string) => void;
-  onOpenDispute: (orderId: string, reason: string) => void;
+  onConfirmDelivery: (orderId: string, pin?: string) => Promise<boolean> | boolean | void;
+  onRetryOrderPayment?: (
+    orderId: string,
+    paymentMethod: PaymentMethod,
+    simulateMobileSuccess?: boolean
+  ) => Promise<boolean> | boolean;
+  onOpenDispute: (
+    orderId: string,
+    payload:
+      | string
+      | {
+          reason: string;
+          category?: DisputeRecord['category'];
+          desiredResolution?: DisputeRecord['desiredResolution'];
+          evidenceUrls?: string[];
+        }
+  ) => void;
   onRateOrder: (orderId: string) => void;
+  onSubmitStructuredReview?: (payload: {
+    orderId: string;
+    postId?: string;
+    rating: number;
+    comment: string;
+    qualityScore: number;
+    sizingScore: number;
+    marginScore: number;
+    speedScore: number;
+    packagingScore: number;
+    photoUrls?: string[];
+    isAnonymous?: boolean;
+  }) => Promise<boolean>;
   onReorder: (order: OrderRecord) => void;
   onOpenCart: () => void;
-  onDeposit: (amountFcfa: number, methodLabel: string) => boolean;
-  onWithdraw: (amountFcfa: number, methodLabel: string) => boolean;
+  onDeposit: (
+    amountFcfa: number,
+    method: 'mtn_momo' | 'orange_money',
+    phone: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onWithdraw: (
+    amountFcfa: number,
+    method: 'mtn_momo' | 'orange_money',
+    phone: string,
+    pin?: string
+  ) => Promise<{ ok: boolean; error?: string; feeFcfa?: number; netFcfa?: number }>;
+  onSetEscrowPin?: (
+    pin: string,
+    currentPin?: string,
+    clearPin?: boolean
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onSaveDeliveryHubs?: (deliveryHubs: DeliveryHub[]) => Promise<boolean>;
+  onSaveMoMoAccounts?: (savedMoMoAccounts: SavedMoMoAccount[]) => Promise<boolean>;
   onToggleNotifPref: (key: keyof NotificationPrefs) => void;
+  onMarkNotifRead?: (notifId: string) => void;
+  onNavigateNotif?: (notif: AppNotification) => void;
   onMarkAllNotifsRead: () => void;
-  onApplyReferralCode: (code: string) => boolean;
+  onApplyReferralCode: (code: string) => Promise<boolean> | boolean;
   onSubmitAppRating: (stars: number) => void;
 }
 
@@ -53,37 +116,95 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
   section,
   session,
   isOnline,
+  isPremiumShop = false,
   orders,
   transactions,
+  withdrawalRequests,
   notifications,
   notifPrefs,
   appRating,
   onCancelOrder,
   onConfirmDelivery,
+  onRetryOrderPayment,
   onOpenDispute,
   onRateOrder,
+  onSubmitStructuredReview,
   onReorder,
   onOpenCart,
   onDeposit,
   onWithdraw,
+  onSetEscrowPin,
+  onSaveDeliveryHubs,
+  onSaveMoMoAccounts,
   onToggleNotifPref,
+  onMarkNotifRead,
+  onNavigateNotif,
   onMarkAllNotifsRead,
   onApplyReferralCode,
   onSubmitAppRating,
 }) => {
   const [orderFilter, setOrderFilter] = useState<'all' | 'active' | 'delivered' | 'disputed'>('all');
+  const [confirmPinOrderId, setConfirmPinOrderId] = useState<string | null>(null);
+  const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [confirmPinError, setConfirmPinError] = useState('');
+  const [retryMethodByOrder, setRetryMethodByOrder] = useState<Record<string, PaymentMethod>>({});
+  const [retryingOrderId, setRetryingOrderId] = useState<string | null>(null);
+  const [receiptOrder, setReceiptOrder] = useState<OrderRecord | null>(null);
+
   const [disputeOrderId, setDisputeOrderId] = useState<string | null>(null);
   const [disputeReason, setDisputeReason] = useState('');
+  const [disputeCategory, setDisputeCategory] = useState<NonNullable<DisputeRecord['category']>>('damaged');
+  const [disputeResolution, setDisputeResolution] =
+    useState<NonNullable<DisputeRecord['desiredResolution']>>('full_refund');
+  const [disputeEvidenceUrls, setDisputeEvidenceUrls] = useState<string[]>([]);
+  const [disputeUploadPct, setDisputeUploadPct] = useState<number | null>(null);
+  const [disputeUploadErr, setDisputeUploadErr] = useState('');
+
+  const [reviewOrderId, setReviewOrderId] = useState<string | null>(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewQuality, setReviewQuality] = useState(5);
+  const [reviewSizing, setReviewSizing] = useState(5);
+  const [reviewMargin, setReviewMargin] = useState(5);
+  const [reviewSpeed, setReviewSpeed] = useState(5);
+  const [reviewPackaging, setReviewPackaging] = useState(5);
+  const [reviewAnonymous, setReviewAnonymous] = useState(false);
+  const [reviewPhotoUrls, setReviewPhotoUrls] = useState<string[]>([]);
+  const [reviewBusy, setReviewBusy] = useState(false);
 
   const [walletAmount, setWalletAmount] = useState('25000');
-  const [walletMethod, setWalletMethod] = useState<'MTN MoMo' | 'Orange Money'>('MTN MoMo');
+  const [walletMethod, setWalletMethod] = useState<'mtn_momo' | 'orange_money'>('mtn_momo');
+  const [walletPhone, setWalletPhone] = useState(
+    session.savedMoMoAccounts?.[0]?.phone || '677102030'
+  );
+  const [withdrawPin, setWithdrawPin] = useState('');
+  const [walletBusy, setWalletBusy] = useState(false);
   const [walletMsg, setWalletMsg] = useState('');
+
+  const [pinNewInput, setPinNewInput] = useState('');
+  const [pinCurrentInput, setPinCurrentInput] = useState('');
+  const [pinMsg, setPinMsg] = useState('');
+  const [pinBusy, setPinBusy] = useState(false);
+
+  const [hubLabel, setHubLabel] = useState('');
+  const [hubCity, setHubCity] = useState<DeliveryHub['city']>('Douala');
+  const [hubNeighborhood, setHubNeighborhood] = useState('');
+  const [hubDetails, setHubDetails] = useState('');
+  const [hubBusy, setHubBusy] = useState(false);
+
+  const [momoProvider, setMomoProvider] = useState<'mtn_momo' | 'orange_money'>('mtn_momo');
+  const [momoPhoneInput, setMomoPhoneInput] = useState('');
+  const [momoHolderInput, setMomoHolderInput] = useState(session.displayName);
+  const [momoBusy, setMomoBusy] = useState(false);
 
   const [referralInput, setReferralInput] = useState('');
   const [referralFeedback, setReferralFeedback] = useState<'ok' | 'err' | null>(null);
 
+  const allowBuyActions = canBuy(session);
+  const allowWalletReferral = canUseWalletAndReferral(session);
+
   const filteredOrders = useMemo(() => {
-    const mine = orders.filter((o) => o.buyerId === session.uid || o.buyerId === 'client-demo');
+    const mine = orders.filter((o) => o.buyerId === session.uid);
     return mine.filter((o) => {
       if (orderFilter === 'active') {
         return (
@@ -228,7 +349,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                         key={`${item.postId}-${item.variantId}`}
                         className="flex items-center justify-between text-xs text-[var(--dropp-text)] gap-2"
                       >
-                        <span className="truncate">
+                        <span>
                           {item.qty}× {item.title} ({item.variantLabel})
                         </span>
                         <span className="font-semibold tabular-nums shrink-0">
@@ -240,17 +361,86 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                       <span>{t.cart.shippingLabel}</span>
                       <span className="tabular-nums">{formatFcfa(order.shippingFeeFcfa)}</span>
                     </div>
+                    {(order.referralDiscountFcfa || 0) > 0 && (
+                      <div className="flex items-center justify-between text-xs text-emerald-500 font-semibold">
+                        <span>Remise parrainage (-5%)</span>
+                        <span className="tabular-nums">-{formatFcfa(order.referralDiscountFcfa || 0)}</span>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between text-sm font-bold text-[var(--dropp-text)]">
                       <span>{t.cart.grandTotal}</span>
                       <span className="text-[var(--dropp-accent)] tabular-nums">{formatFcfa(order.totalFcfa)}</span>
                     </div>
+                    {(order.carrierName || order.sealCode || order.departureWeightKg || order.arrivalWeightKg) && (
+                      <div className="pt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--dropp-muted)]">
+                        <Truck className="w-3.5 h-3.5 text-[var(--dropp-accent)] shrink-0" aria-hidden="true" />
+                        {order.carrierName && <span>Transporteur : {order.carrierName}</span>}
+                        {order.sealCode && <span>· Scellé #{order.sealCode}</span>}
+                        {order.departureWeightKg !== undefined && (
+                          <span>· Départ {order.departureWeightKg} kg</span>
+                        )}
+                        {order.arrivalWeightKg !== undefined && (
+                          <span>· Arrivée {order.arrivalWeightKg} kg</span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
-                    {showConfirm && (
+                  {allowBuyActions && order.status === 'awaiting_payment' && onRetryOrderPayment && (
+                    <div className="p-3 rounded-xl bg-[#F5A524]/10 border border-[#F5A524]/40 flex flex-wrap items-center gap-2">
+                      <select
+                        value={retryMethodByOrder[order.orderId] || order.paymentMethod || 'mtn_momo'}
+                        onChange={(e) =>
+                          setRetryMethodByOrder((prev) => ({
+                            ...prev,
+                            [order.orderId]: e.target.value as PaymentMethod,
+                          }))
+                        }
+                        aria-label={t.cart.paymentMethodLabel}
+                        className="min-h-[38px] px-2.5 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+                      >
+                        <option value="mtn_momo">{t.cart.methodMtn}</option>
+                        <option value="orange_money">{t.cart.methodOrange}</option>
+                        <option value="wallet">{t.cart.methodWallet}</option>
+                      </select>
                       <button
                         type="button"
-                        onClick={() => onConfirmDelivery(order.orderId)}
+                        disabled={retryingOrderId === order.orderId || !isOnline}
+                        onClick={async () => {
+                          setRetryingOrderId(order.orderId);
+                          await onRetryOrderPayment(
+                            order.orderId,
+                            retryMethodByOrder[order.orderId] || order.paymentMethod || 'mtn_momo',
+                            true
+                          );
+                          setRetryingOrderId(null);
+                        }}
+                        className="min-h-[38px] px-3.5 rounded-lg bg-[#FF5A1F] hover:bg-[#E54E19] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${retryingOrderId === order.orderId ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>Relancer le paiement</span>
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-2">
+                    {allowBuyActions && showConfirm && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (session.hasEscrowPin) {
+                            setConfirmPinError('');
+                            setConfirmPinInput('');
+                            setConfirmPinOrderId((prev) =>
+                              prev === order.orderId ? null : order.orderId
+                            );
+                          } else {
+                            await onConfirmDelivery(order.orderId);
+                          }
+                        }}
                         className="min-h-[40px] px-3.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold inline-flex items-center gap-1.5"
                       >
                         <Check className="w-3.5 h-3.5" aria-hidden="true" />
@@ -258,7 +448,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                       </button>
                     )}
 
-                    {showDispute && (
+                    {allowBuyActions && showDispute && (
                       <button
                         type="button"
                         onClick={() =>
@@ -273,7 +463,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                       </button>
                     )}
 
-                    {showCancel && (
+                    {allowBuyActions && showCancel && (
                       <button
                         type="button"
                         onClick={() => onCancelOrder(order.orderId)}
@@ -283,46 +473,341 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onReorder(order);
-                        onOpenCart();
-                      }}
-                      className="min-h-[40px] px-3.5 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] text-[var(--dropp-text)] text-xs font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{t.orders.reorderBtn}</span>
-                    </button>
+                    {allowBuyActions && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onReorder(order);
+                          onOpenCart();
+                        }}
+                        className="min-h-[40px] px-3.5 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] text-[var(--dropp-text)] text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{t.orders.reorderBtn}</span>
+                      </button>
+                    )}
 
-                    {order.status === 'delivered' && (
+                    {allowBuyActions && order.status === 'delivered' && (
                       <button
                         type="button"
                         disabled={order.rated}
-                        onClick={() => onRateOrder(order.orderId)}
+                        onClick={() => {
+                          if (onSubmitStructuredReview) {
+                            setReviewOrderId((prev) =>
+                              prev === order.orderId ? null : order.orderId
+                            );
+                          } else {
+                            onRateOrder(order.orderId);
+                          }
+                        }}
                         className="min-h-[40px] px-3.5 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border-strong)] text-xs font-semibold text-[#9A5B00] dark:text-[#F5A524] inline-flex items-center gap-1.5 disabled:opacity-60"
                       >
                         <Star className="w-3.5 h-3.5 fill-[#F5A524] text-[#F5A524]" aria-hidden="true" />
                         <span>{order.rated ? t.orders.ratedLabel : t.orders.rateBtn}</span>
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => setReceiptOrder(order)}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border)] hover:border-[var(--dropp-border-strong)] text-[var(--dropp-text)] text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Reçu</span>
+                    </button>
                   </div>
 
+                  {confirmPinOrderId === order.orderId && (
+                    <div className="p-3 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-accent)]/50 space-y-2">
+                      <label className="block text-xs font-semibold text-[var(--dropp-text)]">
+                        Code PIN Escrow pour débloquer les fonds
+                        <input
+                          type="password"
+                          inputMode="numeric"
+                          maxLength={6}
+                          value={confirmPinInput}
+                          onChange={(e) => setConfirmPinInput(e.target.value)}
+                          placeholder="••••"
+                          className="mt-1.5 w-full min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-sm text-[var(--dropp-text)]"
+                        />
+                      </label>
+                      {confirmPinError && (
+                        <p className="text-xs text-[#FCA5A5]">{confirmPinError}</p>
+                      )}
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (confirmPinInput.trim().length < 4) {
+                              setConfirmPinError('PIN à 4–6 chiffres requis.');
+                              return;
+                            }
+                            const ok = await onConfirmDelivery(order.orderId, confirmPinInput.trim());
+                            if (ok !== false) {
+                              setConfirmPinOrderId(null);
+                              setConfirmPinInput('');
+                            } else {
+                              setConfirmPinError('PIN refusé ou confirmation impossible.');
+                            }
+                          }}
+                          className="min-h-[38px] px-4 rounded-xl bg-[#FF5A1F] text-white text-xs font-bold"
+                        >
+                          Confirmer réception
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmPinOrderId(null)}
+                          className="min-h-[38px] px-3 rounded-xl bg-[var(--dropp-surface-alt)] text-xs text-[var(--dropp-muted)]"
+                        >
+                          {t.actions.cancel}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {reviewOrderId === order.orderId && onSubmitStructuredReview && (
+                    <div className="p-3.5 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border-strong)] space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[var(--dropp-text)]">
+                          Évaluation fournisseur B2B (5 critères)
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {[1, 2, 3, 4, 5].map((s) => (
+                            <button
+                              key={s}
+                              type="button"
+                              aria-label={`${s}/5`}
+                              onClick={() => setReviewRating(s)}
+                              className="p-1"
+                            >
+                              <Star
+                                className={`w-4 h-4 ${
+                                  s <= reviewRating ? 'fill-[#F5A524] text-[#F5A524]' : 'text-[var(--dropp-muted)]'
+                                }`}
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        {(
+                          [
+                            { label: t.product.criteriaQuality, val: reviewQuality, set: setReviewQuality },
+                            { label: t.product.criteriaSizing, val: reviewSizing, set: setReviewSizing },
+                            { label: t.product.criteriaMargin, val: reviewMargin, set: setReviewMargin },
+                            { label: t.product.criteriaSpeed, val: reviewSpeed, set: setReviewSpeed },
+                            { label: t.product.criteriaPackaging, val: reviewPackaging, set: setReviewPackaging },
+                          ] as const
+                        ).map((c) => (
+                          <label key={c.label} className="flex items-center justify-between gap-2 text-[var(--dropp-muted)]">
+                            <span>{c.label}</span>
+                            <select
+                              value={c.val}
+                              onChange={(e) => c.set(Number(e.target.value))}
+                              className="min-h-[34px] px-2 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+                            >
+                              {[5, 4, 3, 2, 1].map((n) => (
+                                <option key={n} value={n}>
+                                  {n}/5
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        ))}
+                      </div>
+
+                      <textarea
+                        rows={2}
+                        value={reviewComment}
+                        onChange={(e) => setReviewComment(e.target.value)}
+                        placeholder={t.product.addReviewPlaceholder}
+                        className="w-full p-2.5 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+                      />
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-2 text-xs text-[var(--dropp-muted)] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={reviewAnonymous}
+                            onChange={(e) => setReviewAnonymous(e.target.checked)}
+                            className="w-4 h-4 accent-[#FF5A1F]"
+                          />
+                          <span>Avis anonyme</span>
+                        </label>
+                        <label className="min-h-[36px] px-3 rounded-lg border border-[var(--dropp-border)] bg-[var(--dropp-surface)] text-xs text-[var(--dropp-text)] inline-flex items-center gap-1.5 cursor-pointer">
+                          <Upload className="w-3.5 h-3.5 text-[var(--dropp-accent)]" aria-hidden="true" />
+                          <span>Photos ({reviewPhotoUrls.length}/2)</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="sr-only"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file || reviewPhotoUrls.length >= 2) return;
+                              const res = await uploadSignedMediaWithProgress(file, 'image', 'review');
+                              if (res.ok) setReviewPhotoUrls((prev) => [...prev, res.url]);
+                            }}
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={reviewBusy}
+                          onClick={async () => {
+                            setReviewBusy(true);
+                            const ok = await onSubmitStructuredReview({
+                              orderId: order.orderId,
+                              postId: order.items[0]?.postId,
+                              rating: reviewRating,
+                              comment: reviewComment.trim() || 'Lot conforme et bien emballé.',
+                              qualityScore: reviewQuality,
+                              sizingScore: reviewSizing,
+                              marginScore: reviewMargin,
+                              speedScore: reviewSpeed,
+                              packagingScore: reviewPackaging,
+                              photoUrls: reviewPhotoUrls,
+                              isAnonymous: reviewAnonymous,
+                            });
+                            setReviewBusy(false);
+                            if (ok) {
+                              setReviewOrderId(null);
+                              setReviewComment('');
+                              setReviewPhotoUrls([]);
+                            }
+                          }}
+                          className="min-h-[38px] px-4 rounded-xl bg-[#FF5A1F] text-white text-xs font-bold disabled:opacity-50"
+                        >
+                          {t.product.submitReview}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReviewOrderId(null)}
+                          className="min-h-[38px] px-3 rounded-xl bg-[var(--dropp-surface-alt)] text-xs text-[var(--dropp-muted)]"
+                        >
+                          {t.actions.cancel}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {disputeOrderId === order.orderId && (
-                    <div className="pt-2 space-y-2 border-t border-[var(--dropp-border)]">
+                    <div className="pt-3 space-y-2.5 border-t border-[var(--dropp-border)]">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <select
+                          value={disputeCategory}
+                          onChange={(e) =>
+                            setDisputeCategory(
+                              e.target.value as NonNullable<DisputeRecord['category']>
+                            )
+                          }
+                          aria-label="Catégorie de litige"
+                          className="min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+                        >
+                          <option value="damaged">Colis endommagé</option>
+                          <option value="missing_qty">Quantité manquante</option>
+                          <option value="counterfeit">Non conforme / contrefaçon</option>
+                          <option value="not_delivered">Non livré</option>
+                          <option value="other">Autre motif</option>
+                        </select>
+                        <select
+                          value={disputeResolution}
+                          onChange={(e) =>
+                            setDisputeResolution(
+                              e.target.value as NonNullable<DisputeRecord['desiredResolution']>
+                            )
+                          }
+                          aria-label="Résolution souhaitée"
+                          className="min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+                        >
+                          <option value="full_refund">Remboursement intégral</option>
+                          <option value="partial_refund">Remboursement partiel</option>
+                          <option value="replacement">Remplacement du lot</option>
+                        </select>
+                      </div>
+
                       <input
                         type="text"
                         value={disputeReason}
                         onChange={(e) => setDisputeReason(e.target.value)}
                         placeholder={t.orders.disputePlaceholder}
+                        aria-label={t.orders.disputePlaceholder}
                         className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)] placeholder:text-[var(--dropp-muted)] focus:outline-none focus:border-[#E5484D]"
                       />
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="min-h-[38px] px-3 rounded-xl border border-[var(--dropp-border)] bg-[var(--dropp-bg)] text-xs font-semibold text-[var(--dropp-text)] inline-flex items-center gap-1.5 cursor-pointer">
+                          <Upload className="w-3.5 h-3.5 text-[var(--dropp-accent)]" aria-hidden="true" />
+                          <span>Preuve photo ({disputeEvidenceUrls.length}/3)</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="sr-only"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file || disputeEvidenceUrls.length >= 3) return;
+                              setDisputeUploadErr('');
+                              setDisputeUploadPct(0);
+                              const res = await uploadSignedMediaWithProgress(
+                                file,
+                                'image',
+                                'dispute',
+                                (p) => setDisputeUploadPct(p.percent)
+                              );
+                              setDisputeUploadPct(null);
+                              if (!res.ok) {
+                                setDisputeUploadErr(res.error);
+                                return;
+                              }
+                              setDisputeEvidenceUrls((prev) => [...prev, res.url]);
+                            }}
+                          />
+                        </label>
+                        {disputeUploadPct !== null && (
+                          <span className="text-[11px] text-[var(--dropp-accent)] font-semibold tabular-nums">
+                            {disputeUploadPct}%
+                          </span>
+                        )}
+                        {disputeEvidenceUrls.map((url, idx) => (
+                          <div key={url} className="relative">
+                            <img
+                              src={url}
+                              alt={`Preuve ${idx + 1}`}
+                              className="w-10 h-10 rounded-lg object-cover border border-[var(--dropp-border)]"
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Retirer preuve ${idx + 1}`}
+                              onClick={() =>
+                                setDisputeEvidenceUrls((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-black text-white flex items-center justify-center"
+                            >
+                              <X className="w-2.5 h-2.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                      {disputeUploadErr && (
+                        <p className="text-xs text-[#FCA5A5]">{disputeUploadErr}</p>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => {
                           if (!disputeReason.trim()) return;
-                          onOpenDispute(order.orderId, disputeReason);
+                          onOpenDispute(order.orderId, {
+                            reason: disputeReason,
+                            category: disputeCategory,
+                            desiredResolution: disputeResolution,
+                            evidenceUrls: disputeEvidenceUrls,
+                          });
                           setDisputeReason('');
+                          setDisputeEvidenceUrls([]);
                           setDisputeOrderId(null);
                         }}
                         className="min-h-[40px] px-4 rounded-xl bg-[#E5484D] hover:bg-[#D13B40] text-white text-xs font-bold"
@@ -336,34 +821,150 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
             })}
           </div>
         )}
+
+        {receiptOrder && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+            onClick={() => setReceiptOrder(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Reçu ${receiptOrder.orderId}`}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl bg-[var(--dropp-elevated)] border border-[var(--dropp-border)] p-5 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-[var(--dropp-text)]">
+                    Reçu de commande DROPP
+                  </h3>
+                  <p className="text-xs text-[var(--dropp-muted)] tabular-nums">
+                    {receiptOrder.orderId} · {receiptOrder.globalOrderId}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReceiptOrder(null)}
+                  aria-label={t.actions.close}
+                  className="p-1.5 rounded-lg text-[var(--dropp-muted)] hover:text-[var(--dropp-text)]"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="text-xs space-y-1 text-[var(--dropp-text)] border-y border-[var(--dropp-border)] py-3">
+                <div>Fournisseur : {receiptOrder.shopName}</div>
+                <div>Acheteur : {receiptOrder.buyerName}</div>
+                <div>
+                  Livraison : {receiptOrder.deliveryCity} ({receiptOrder.deliveryNeighborhood}) · {receiptOrder.deliveryPhone}
+                </div>
+                <div>Paiement : {receiptOrder.paymentMethod} · Séquestre : {escrowLabel(receiptOrder.escrowStatus)}</div>
+              </div>
+              <div className="space-y-1 text-xs">
+                {receiptOrder.items.map((item) => (
+                  <div key={`${item.postId}-${item.variantId}`} className="flex justify-between gap-2">
+                    <span>
+                      {item.qty}× {item.title} ({item.variantLabel})
+                    </span>
+                    <span className="tabular-nums font-semibold">
+                      {formatFcfa(item.unitPriceFcfa * item.qty)}
+                    </span>
+                  </div>
+                ))}
+                <div className="flex justify-between text-[var(--dropp-muted)] pt-1">
+                  <span>{t.cart.shippingLabel}</span>
+                  <span className="tabular-nums">{formatFcfa(receiptOrder.shippingFeeFcfa)}</span>
+                </div>
+                <div className="flex justify-between text-sm font-bold text-[var(--dropp-accent)] pt-1">
+                  <span>{t.cart.grandTotal}</span>
+                  <span className="tabular-nums">{formatFcfa(receiptOrder.totalFcfa)}</span>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="flex-1 min-h-[42px] rounded-xl bg-[#FF5A1F] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <Printer className="w-4 h-4" aria-hidden="true" />
+                  <span>Imprimer / PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReceiptOrder(null)}
+                  className="min-h-[42px] px-4 rounded-xl bg-[var(--dropp-surface-alt)] text-xs font-semibold text-[var(--dropp-text)]"
+                >
+                  {t.actions.close}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
   if (section === 'wallet') {
     const parsedAmt = Math.max(0, Number(walletAmount) || 0);
+    const withdrawFeePreview = isPremiumShop
+      ? 0
+      : Math.min(2500, Math.round(parsedAmt * 0.005));
+    const withdrawNetPreview = Math.max(0, parsedAmt - withdrawFeePreview);
+    const myWithdrawals = withdrawalRequests.filter((w) => w.userId === session.uid);
+    const savedHubs = session.deliveryHubs || [];
+    const savedMoMos = session.savedMoMoAccounts || [];
 
-    const handleDeposit = () => {
+    const handleDeposit = async () => {
       setWalletMsg('');
       if (!isOnline) {
         setWalletMsg(t.network.offlineOrderBlocked);
         return;
       }
-      if (parsedAmt <= 0) return;
-      const ok = onDeposit(parsedAmt, walletMethod);
-      if (ok) setWalletMsg(`${t.wallet.txDeposit} (+${formatFcfa(parsedAmt)})`);
+      if (parsedAmt <= 0 || walletPhone.trim().length < 8) {
+        setWalletMsg(t.cart.errInvalidAddress);
+        return;
+      }
+      setWalletBusy(true);
+      const res = await onDeposit(parsedAmt, walletMethod, walletPhone.trim());
+      setWalletBusy(false);
+      setWalletMsg(
+        res.ok
+          ? `${t.wallet.txDeposit} (+${formatFcfa(parsedAmt)})`
+          : res.error || t.errors.writeFailed
+      );
     };
 
-    const handleWithdraw = () => {
+    const handleWithdraw = async () => {
       setWalletMsg('');
       if (!isOnline) {
         setWalletMsg(t.network.offlineOrderBlocked);
         return;
       }
-      if (parsedAmt <= 0) return;
-      const ok = onWithdraw(parsedAmt, walletMethod);
+      if (parsedAmt <= 0 || walletPhone.trim().length < 8) {
+        setWalletMsg(t.cart.errInvalidAddress);
+        return;
+      }
+      if (session.hasEscrowPin && withdrawPin.trim().length < 4) {
+        setWalletMsg('Saisissez votre code PIN Escrow pour confirmer le retrait.');
+        return;
+      }
+      setWalletBusy(true);
+      const res = await onWithdraw(
+        parsedAmt,
+        walletMethod,
+        walletPhone.trim(),
+        withdrawPin.trim() || undefined
+      );
+      setWalletBusy(false);
+      if (res.ok) {
+        setWithdrawPin('');
+      }
       setWalletMsg(
-        ok ? `${t.wallet.txWithdrawal} (-${formatFcfa(parsedAmt)})` : t.wallet.insufficientBalance
+        res.ok
+          ? `${t.wallet.txWithdrawal} (-${formatFcfa(parsedAmt)}${
+              res.netFcfa !== undefined ? ` · Net ${formatFcfa(res.netFcfa)}` : ''
+            })`
+          : res.error || t.wallet.insufficientBalance
       );
     };
 
@@ -391,12 +992,37 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
         </div>
 
         <section className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--dropp-text)]">
-            <Wallet className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
-            <span>{t.wallet.title}</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--dropp-text)]">
+              <Wallet className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
+              <span>{t.wallet.title}</span>
+            </div>
+            {isPremiumShop && (
+              <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-500 text-[11px] font-bold">
+                Retraits 0 FCFA (Premium)
+              </span>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {savedMoMos.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {savedMoMos.map((acc) => (
+                <button
+                  key={acc.id}
+                  type="button"
+                  onClick={() => {
+                    setWalletMethod(acc.provider);
+                    setWalletPhone(acc.phone);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[var(--dropp-bg)] border border-[var(--dropp-border)] hover:border-[var(--dropp-accent)] text-[11px] text-[var(--dropp-text)]"
+                >
+                  {acc.provider === 'orange_money' ? 'OM' : 'MoMo'} · {acc.phone}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <input
               type="number"
               min="500"
@@ -409,38 +1035,396 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
             />
             <select
               value={walletMethod}
-              onChange={(e) => setWalletMethod(e.target.value as 'MTN MoMo' | 'Orange Money')}
+              onChange={(e) => setWalletMethod(e.target.value as 'mtn_momo' | 'orange_money')}
               aria-label={t.cart.paymentMethodLabel}
               className="min-h-[44px] px-3.5 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-sm text-[var(--dropp-text)] focus:outline-none focus:border-[var(--dropp-accent)]"
             >
-              <option value="MTN MoMo">MTN MoMo</option>
-              <option value="Orange Money">Orange Money</option>
+              <option value="mtn_momo">{t.cart.methodMtn}</option>
+              <option value="orange_money">{t.cart.methodOrange}</option>
             </select>
+            <input
+              type="tel"
+              value={walletPhone}
+              onChange={(e) => setWalletPhone(e.target.value)}
+              placeholder={t.wallet.phoneLabel}
+              aria-label={t.wallet.phoneLabel}
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-sm text-[var(--dropp-text)] focus:outline-none focus:border-[var(--dropp-accent)]"
+            />
           </div>
+
+          {parsedAmt > 0 && (
+            <div className="p-2.5 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--dropp-muted)] tabular-nums">
+              <span>
+                Frais de retrait estimés :{' '}
+                <strong className="text-[var(--dropp-text)]">{formatFcfa(withdrawFeePreview)}</strong>
+              </span>
+              <span>
+                Net reçu :{' '}
+                <strong className="text-[var(--dropp-accent)]">{formatFcfa(withdrawNetPreview)}</strong>
+              </span>
+            </div>
+          )}
+
+          {session.hasEscrowPin && (
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={6}
+              value={withdrawPin}
+              onChange={(e) => setWithdrawPin(e.target.value)}
+              placeholder="Code PIN Escrow (requis pour retrait)"
+              aria-label="Code PIN Escrow pour retrait"
+              className="w-full min-h-[42px] px-3.5 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+            />
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
+              disabled={walletBusy}
               onClick={handleDeposit}
-              className="min-h-[44px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold inline-flex items-center justify-center gap-2"
+              className="min-h-[44px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-2"
             >
               <ArrowDownLeft className="w-4 h-4" aria-hidden="true" />
               <span>{t.wallet.depositBtn}</span>
             </button>
             <button
               type="button"
+              disabled={walletBusy}
               onClick={handleWithdraw}
-              className="min-h-[44px] rounded-xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] text-[var(--dropp-text)] text-xs font-bold inline-flex items-center justify-center gap-2"
+              className="min-h-[44px] rounded-xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] disabled:opacity-50 text-[var(--dropp-text)] text-xs font-bold inline-flex items-center justify-center gap-2"
             >
               <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
               <span>{t.wallet.withdrawBtn}</span>
             </button>
           </div>
 
+          <p className="text-[11px] text-[var(--dropp-muted)]">{t.wallet.simulatedNotice}</p>
+
           {walletMsg && (
             <p className="text-xs font-medium text-[#9A5B00] dark:text-[#F5A524]">{walletMsg}</p>
           )}
         </section>
+
+        {onSetEscrowPin && (
+          <section className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--dropp-text)]">
+                <Lock className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
+                <span>Code PIN Escrow (4–6 chiffres)</span>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                  session.hasEscrowPin
+                    ? 'bg-emerald-500/15 text-emerald-500'
+                    : 'bg-[var(--dropp-surface-alt)] text-[var(--dropp-muted)]'
+                }`}
+              >
+                {session.hasEscrowPin ? 'Actif' : 'Non configuré'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {session.hasEscrowPin && (
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={pinCurrentInput}
+                  onChange={(e) => setPinCurrentInput(e.target.value)}
+                  placeholder="PIN actuel"
+                  aria-label="PIN actuel"
+                  className="min-h-[42px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+                />
+              )}
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                value={pinNewInput}
+                onChange={(e) => setPinNewInput(e.target.value)}
+                placeholder="Nouveau PIN (4–6 chiffres)"
+                aria-label="Nouveau PIN"
+                className="min-h-[42px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={pinBusy || pinNewInput.trim().length < 4}
+                onClick={async () => {
+                  setPinBusy(true);
+                  setPinMsg('');
+                  const res = await onSetEscrowPin(
+                    pinNewInput.trim(),
+                    pinCurrentInput.trim() || undefined,
+                    false
+                  );
+                  setPinBusy(false);
+                  if (res.ok) {
+                    setPinNewInput('');
+                    setPinCurrentInput('');
+                    setPinMsg('Code PIN Escrow enregistré.');
+                  } else {
+                    setPinMsg(res.error || 'Échec de mise à jour du PIN.');
+                  }
+                }}
+                className="min-h-[38px] px-4 rounded-xl bg-[#FF5A1F] text-white text-xs font-bold disabled:opacity-50"
+              >
+                {session.hasEscrowPin ? 'Modifier le PIN' : 'Activer le PIN'}
+              </button>
+              {session.hasEscrowPin && (
+                <button
+                  type="button"
+                  disabled={pinBusy || pinCurrentInput.trim().length < 4}
+                  onClick={async () => {
+                    setPinBusy(true);
+                    setPinMsg('');
+                    const res = await onSetEscrowPin('', pinCurrentInput.trim(), true);
+                    setPinBusy(false);
+                    if (res.ok) {
+                      setPinCurrentInput('');
+                      setPinMsg('Code PIN désactivé.');
+                    } else {
+                      setPinMsg(res.error || 'PIN actuel invalide.');
+                    }
+                  }}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] text-xs font-semibold text-[var(--dropp-text)] disabled:opacity-50"
+                >
+                  Désactiver
+                </button>
+              )}
+            </div>
+            {pinMsg && <p className="text-xs text-[var(--dropp-accent)]">{pinMsg}</p>}
+          </section>
+        )}
+
+        {onSaveMoMoAccounts && (
+          <section className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-3">
+            <div className="text-sm font-semibold text-[var(--dropp-text)]">
+              Comptes Mobile Money enregistrés ({savedMoMos.length})
+            </div>
+            {savedMoMos.length > 0 && (
+              <div className="space-y-1.5">
+                {savedMoMos.map((acc) => (
+                  <div
+                    key={acc.id}
+                    className="p-2.5 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border)] flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <span className="font-semibold text-[var(--dropp-text)]">
+                        {acc.provider === 'orange_money' ? 'Orange Money' : 'MTN MoMo'} · {acc.phone}
+                      </span>
+                      <span className="text-[var(--dropp-muted)]"> ({acc.holderName})</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={momoBusy}
+                      aria-label={`Supprimer ${acc.phone}`}
+                      onClick={async () => {
+                        setMomoBusy(true);
+                        await onSaveMoMoAccounts(savedMoMos.filter((m) => m.id !== acc.id));
+                        setMomoBusy(false);
+                      }}
+                      className="p-1.5 text-[var(--dropp-muted)] hover:text-[#FCA5A5]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <select
+                value={momoProvider}
+                onChange={(e) => setMomoProvider(e.target.value as 'mtn_momo' | 'orange_money')}
+                aria-label="Opérateur Mobile Money"
+                className="min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+              >
+                <option value="mtn_momo">MTN MoMo</option>
+                <option value="orange_money">Orange Money</option>
+              </select>
+              <input
+                type="tel"
+                value={momoPhoneInput}
+                onChange={(e) => setMomoPhoneInput(e.target.value)}
+                placeholder="677001122"
+                aria-label="Numéro MoMo à enregistrer"
+                className="min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+              />
+              <input
+                type="text"
+                value={momoHolderInput}
+                onChange={(e) => setMomoHolderInput(e.target.value)}
+                placeholder="Nom du titulaire"
+                aria-label="Nom du titulaire MoMo"
+                className="min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={momoBusy || momoPhoneInput.trim().length < 8}
+              onClick={async () => {
+                setMomoBusy(true);
+                const next: SavedMoMoAccount[] = [
+                  ...savedMoMos,
+                  {
+                    id: `momo-${Date.now().toString(36)}`,
+                    provider: momoProvider,
+                    phone: momoPhoneInput.trim(),
+                    holderName: momoHolderInput.trim() || session.displayName,
+                  },
+                ];
+                const ok = await onSaveMoMoAccounts(next);
+                setMomoBusy(false);
+                if (ok) setMomoPhoneInput('');
+              }}
+              className="min-h-[38px] px-4 rounded-xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] text-xs font-bold text-[var(--dropp-text)] inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Plus className="w-3.5 h-3.5 text-[var(--dropp-accent)]" aria-hidden="true" />
+              <span>Ajouter un compte MoMo / OM</span>
+            </button>
+          </section>
+        )}
+
+        {onSaveDeliveryHubs && (
+          <section className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--dropp-text)]">
+              <MapPin className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
+              <span>Points de réception enregistrés ({savedHubs.length})</span>
+            </div>
+            {savedHubs.length > 0 && (
+              <div className="space-y-1.5">
+                {savedHubs.map((hub) => (
+                  <div
+                    key={hub.id}
+                    className="p-2.5 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border)] flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <div className="font-semibold text-[var(--dropp-text)]">
+                        {hub.label} {hub.isDefault ? '· Par défaut' : ''}
+                      </div>
+                      <div className="text-[11px] text-[var(--dropp-muted)]">
+                        {hub.city} ({hub.neighborhood}){hub.details ? ` · ${hub.details}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={hubBusy}
+                      aria-label={`Supprimer ${hub.label}`}
+                      onClick={async () => {
+                        setHubBusy(true);
+                        await onSaveDeliveryHubs(savedHubs.filter((h) => h.id !== hub.id));
+                        setHubBusy(false);
+                      }}
+                      className="p-1.5 text-[var(--dropp-muted)] hover:text-[#FCA5A5]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={hubLabel}
+                onChange={(e) => setHubLabel(e.target.value)}
+                placeholder="Nom (ex. Magasin Akwa)"
+                aria-label="Nom du point de réception"
+                className="min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+              />
+              <select
+                value={hubCity}
+                onChange={(e) => setHubCity(e.target.value as DeliveryHub['city'])}
+                aria-label={t.auth.cityLabel}
+                className="min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+              >
+                <option value="Douala">Douala</option>
+                <option value="Yaoundé">Yaoundé</option>
+                <option value="Bafoussam">Bafoussam</option>
+              </select>
+              <input
+                type="text"
+                value={hubNeighborhood}
+                onChange={(e) => setHubNeighborhood(e.target.value)}
+                placeholder={t.cart.neighborhoodLabel}
+                aria-label={t.cart.neighborhoodLabel}
+                className="min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+              />
+              <input
+                type="text"
+                value={hubDetails}
+                onChange={(e) => setHubDetails(e.target.value)}
+                placeholder="Repère (ex. Face pharmacie)"
+                aria-label="Repère d'adresse"
+                className="min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={hubBusy || !hubLabel.trim() || !hubNeighborhood.trim()}
+              onClick={async () => {
+                setHubBusy(true);
+                const next: DeliveryHub[] = [
+                  ...savedHubs,
+                  {
+                    id: `hub-${Date.now().toString(36)}`,
+                    label: hubLabel.trim(),
+                    city: hubCity,
+                    neighborhood: hubNeighborhood.trim(),
+                    details: hubDetails.trim(),
+                    isDefault: savedHubs.length === 0,
+                  },
+                ];
+                const ok = await onSaveDeliveryHubs(next);
+                setHubBusy(false);
+                if (ok) {
+                  setHubLabel('');
+                  setHubNeighborhood('');
+                  setHubDetails('');
+                }
+              }}
+              className="min-h-[38px] px-4 rounded-xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] text-xs font-bold text-[var(--dropp-text)] inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Plus className="w-3.5 h-3.5 text-[var(--dropp-accent)]" aria-hidden="true" />
+              <span>Ajouter un point de réception</span>
+            </button>
+          </section>
+        )}
+
+        {myWithdrawals.length > 0 && (
+          <section className="space-y-2.5">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--dropp-muted)]">
+              {t.wallet.withdrawRequestsTitle}
+            </h3>
+            <div className="space-y-2">
+              {myWithdrawals.map((w) => (
+                <div
+                  key={w.requestId}
+                  className="p-3.5 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex items-center justify-between gap-3"
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--dropp-text)]">
+                      {w.method === 'orange_money' ? 'Orange Money' : 'MTN MoMo'} · {w.phone}
+                    </div>
+                    <div className="text-[11px] text-[var(--dropp-muted)]">
+                      {w.requestId} ·{' '}
+                      {w.status === 'approved'
+                        ? t.wallet.statusApproved
+                        : w.status === 'rejected'
+                          ? t.wallet.statusRejected
+                          : t.wallet.statusPending}
+                      {w.note ? ` — ${w.note}` : ''}
+                    </div>
+                  </div>
+                  <div className="text-sm font-bold text-[var(--dropp-accent)] tabular-nums shrink-0">
+                    {formatFcfa(w.amountFcfa)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         <section className="space-y-2.5">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--dropp-muted)]">
@@ -456,10 +1440,10 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                   className="p-3.5 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold text-[var(--dropp-text)] truncate">
+                    <div className="text-xs font-semibold text-[var(--dropp-text)]">
                       {txLabel(tx.type)}
                     </div>
-                    <div className="text-[11px] text-[var(--dropp-muted)] truncate">
+                    <div className="text-[11px] text-[var(--dropp-muted)]">
                       {tx.methodLabel}
                       {tx.referenceId ? ` · ${tx.referenceId}` : ''}
                     </div>
@@ -506,18 +1490,23 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
           )}
         </div>
         <div className="space-y-2">
-          {notifications.slice(0, 5).map((n) => (
-            <div
+          {notifications.slice(0, 8).map((n) => (
+            <button
               key={n.notifId}
-              className={`p-3 rounded-xl border text-xs ${
+              type="button"
+              onClick={() => {
+                onMarkNotifRead?.(n.notifId);
+                onNavigateNotif?.(n);
+              }}
+              className={`w-full text-left p-3 rounded-xl border text-xs transition-colors ${
                 n.read
                   ? 'bg-[var(--dropp-surface)] border-[var(--dropp-border)] text-[var(--dropp-muted)]'
-                  : 'bg-[var(--dropp-surface)] border-[var(--dropp-accent)]/60 text-[var(--dropp-text)]'
+                  : 'bg-[var(--dropp-surface)] border-[var(--dropp-accent)]/60 text-[var(--dropp-text)] hover:border-[var(--dropp-accent)]'
               }`}
             >
               <div className="font-semibold">{n.title}</div>
               <div className="mt-0.5 text-[11px] text-[var(--dropp-muted)]">{n.body}</div>
-            </div>
+            </button>
           ))}
         </div>
       </section>
@@ -555,42 +1544,44 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
         ))}
       </section>
 
-      {/* Referral apply */}
-      <section className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-2.5">
-        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--dropp-text)]">
-          <Gift className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
-          <span>{t.profile.referralLabel}: {session.referralCode}</span>
-        </div>
-        <p className="text-xs text-[var(--dropp-muted)]">{t.profile.referralHint}</p>
-        {session.referredByCode ? (
-          <p className="text-xs font-semibold text-[var(--dropp-accent)]">
-            Code actif : {session.referredByCode}
-          </p>
-        ) : (
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={referralInput}
-              onChange={(e) => setReferralInput(e.target.value)}
-              placeholder={t.profile.referralApplyPlaceholder}
-              className="flex-1 min-h-[42px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)] placeholder:text-[var(--dropp-muted)] focus:outline-none focus:border-[var(--dropp-accent)]"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                const ok = onApplyReferralCode(referralInput);
-                setReferralFeedback(ok ? 'ok' : 'err');
-              }}
-              className="min-h-[42px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
-            >
-              {t.profile.referralApplyBtn}
-            </button>
+      {/* Referral apply (NOT shown for Admin) */}
+      {allowWalletReferral && (
+        <section className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-2.5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--dropp-text)]">
+            <Gift className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
+            <span>{t.profile.referralLabel}: {session.referralCode}</span>
           </div>
-        )}
-        {referralFeedback === 'err' && (
-          <p className="text-xs text-[#B42328] dark:text-[#FCA5A5]">DROPP-XXXXX requis</p>
-        )}
-      </section>
+          <p className="text-xs text-[var(--dropp-muted)]">{t.profile.referralHint}</p>
+          {session.referredByCode ? (
+            <p className="text-xs font-semibold text-[var(--dropp-accent)]">
+              Code actif : {session.referredByCode}
+            </p>
+          ) : (
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={referralInput}
+                onChange={(e) => setReferralInput(e.target.value)}
+                placeholder={t.profile.referralApplyPlaceholder}
+                className="flex-1 min-h-[42px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)] placeholder:text-[var(--dropp-muted)] focus:outline-none focus:border-[var(--dropp-accent)]"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await onApplyReferralCode(referralInput);
+                  setReferralFeedback(ok ? 'ok' : 'err');
+                }}
+                className="min-h-[42px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+              >
+                {t.profile.referralApplyBtn}
+              </button>
+            </div>
+          )}
+          {referralFeedback === 'err' && (
+            <p className="text-xs text-[#B42328] dark:text-[#FCA5A5]">DROPP-XXXXX requis</p>
+          )}
+        </section>
+      )}
 
       {/* App rating */}
       <section className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-2.5">

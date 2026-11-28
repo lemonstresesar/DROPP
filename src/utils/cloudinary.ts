@@ -6,7 +6,7 @@ export interface MediaOptimizationOptions {
 
 /**
  * Optimizes Cloudinary URLs with f_auto,q_auto and caps resolution to 480p on slow/data-saver
- * connections or 720p max on fast connections. Non-Cloudinary local demo assets pass through cleanly.
+ * connections or 720p max on fast connections. Non-Cloudinary local assets pass through cleanly.
  */
 export function buildCloudinaryMediaUrl(
   rawUrl: string,
@@ -34,76 +34,196 @@ export function buildCloudinaryMediaUrl(
   return `${prefix}/upload/${transform}/${suffix}`;
 }
 
-export interface SignedUploadResult {
-  url: string;
-  mode: 'cloudinary' | 'demo';
+export type SignedUploadResult =
+  | { ok: true; url: string; mode: 'cloudinary' }
+  | { ok: false; error: string; url?: never };
+
+export type UploadPurpose =
+  | 'post'
+  | 'story'
+  | 'kyc'
+  | 'rfq'
+  | 'chat'
+  | 'dispute'
+  | 'review'
+  | 'cert'
+  | 'avatar';
+
+export interface UploadProgressInfo {
+  percent: number;
+  loadedBytes: number;
+  totalBytes: number;
+  speedKbps: number;
+}
+
+async function fetchUploadSignature(purpose: UploadPurpose): Promise<
+  | {
+      ok: true;
+      cloudName: string;
+      apiKey: string;
+      timestamp: number;
+      folder?: string;
+      signature: string;
+    }
+  | { ok: false; error: string }
+> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return {
+      ok: false,
+      error: 'Connexion hors ligne : l’envoi de fichiers nécessite une connexion Internet.',
+    };
+  }
+
+  const { getFirebaseServices } = await import('../lib/firebase');
+  const { auth } = await getFirebaseServices();
+  const idToken = await auth.currentUser?.getIdToken();
+  if (!idToken) {
+    return {
+      ok: false,
+      error: 'Session expirée : reconnectez-vous pour envoyer ce fichier.',
+    };
+  }
+
+  const signRes = await fetch('/api/cloudinary/sign', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ purpose }),
+  });
+
+  const sig = (await signRes.json().catch(() => ({}))) as {
+    configured?: boolean;
+    error?: string;
+    cloudName?: string;
+    apiKey?: string;
+    timestamp?: number;
+    folder?: string;
+    signature?: string;
+  };
+
+  if (!signRes.ok || !sig.configured || !sig.cloudName || !sig.apiKey || !sig.signature || !sig.timestamp) {
+    return {
+      ok: false,
+      error:
+        sig.error ||
+        'Cloudinary n’est pas configuré sur le serveur. Impossible d’enregistrer ce fichier.',
+    };
+  }
+
+  return {
+    ok: true,
+    cloudName: sig.cloudName,
+    apiKey: sig.apiKey,
+    timestamp: sig.timestamp,
+    folder: sig.folder,
+    signature: sig.signature,
+  };
+}
+
+export function uploadSignedMediaWithProgress(
+  file: File,
+  resourceType: 'image' | 'video' | 'raw',
+  purpose: UploadPurpose = 'post',
+  onProgress?: (info: UploadProgressInfo) => void,
+  signal?: AbortSignal
+): Promise<SignedUploadResult> {
+  return (async () => {
+    try {
+      const sig = await fetchUploadSignature(purpose);
+      if (!sig.ok) return sig;
+
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('api_key', sig.apiKey);
+      formData.append('timestamp', String(sig.timestamp));
+      formData.append('signature', sig.signature);
+      if (sig.folder) {
+        formData.append('folder', sig.folder);
+      }
+
+      const url = `https://api.cloudinary.com/v1_1/${encodeURIComponent(sig.cloudName)}/${resourceType}/upload`;
+      const startedAt = Date.now();
+
+      return await new Promise<SignedUploadResult>((resolve) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', url, true);
+
+        const onAbort = () => {
+          xhr.abort();
+          resolve({ ok: false, error: 'Téléversement annulé par l’utilisateur.' });
+        };
+
+        if (signal) {
+          if (signal.aborted) {
+            resolve({ ok: false, error: 'Téléversement annulé.' });
+            return;
+          }
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+
+        xhr.upload.onprogress = (ev) => {
+          if (!ev.lengthComputable || !onProgress) return;
+          const elapsedSec = Math.max(0.1, (Date.now() - startedAt) / 1000);
+          const speedKbps = Math.round(ev.loaded / 1024 / elapsedSec);
+          const percent = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
+          onProgress({
+            percent,
+            loadedBytes: ev.loaded,
+            totalBytes: ev.total,
+            speedKbps,
+          });
+        };
+
+        xhr.onerror = () => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve({ ok: false, error: 'Erreur réseau lors du téléversement Cloudinary.' });
+        };
+
+        xhr.onload = () => {
+          signal?.removeEventListener('abort', onAbort);
+          try {
+            const parsed = JSON.parse(xhr.responseText || '{}') as {
+              secure_url?: string;
+              error?: { message?: string };
+            };
+            if (xhr.status >= 200 && xhr.status < 300 && parsed.secure_url) {
+              resolve({ ok: true, url: parsed.secure_url, mode: 'cloudinary' });
+            } else {
+              resolve({
+                ok: false,
+                error:
+                  parsed.error?.message ||
+                  `Échec du téléversement Cloudinary (${xhr.status}).`,
+              });
+            }
+          } catch {
+            resolve({
+              ok: false,
+              error: `Réponse Cloudinary illisible (${xhr.status}).`,
+            });
+          }
+        };
+
+        xhr.send(formData);
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Erreur réseau lors du téléversement vers Cloudinary.',
+      };
+    }
+  })();
 }
 
 export async function uploadSignedMedia(
   file: File,
-  resourceType: 'image' | 'video' | 'raw'
+  resourceType: 'image' | 'video' | 'raw',
+  purpose: UploadPurpose = 'post'
 ): Promise<SignedUploadResult> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return { url: URL.createObjectURL(file), mode: 'demo' };
-  }
-
-  try {
-    const { getFirebaseServices } = await import('../lib/firebase');
-    const { auth } = await getFirebaseServices();
-    const idToken = await auth.currentUser?.getIdToken();
-    if (!idToken) {
-      return { url: URL.createObjectURL(file), mode: 'demo' };
-    }
-
-    const signRes = await fetch('/api/cloudinary/sign', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${idToken}`,
-      },
-    });
-    if (!signRes.ok) {
-      return { url: URL.createObjectURL(file), mode: 'demo' };
-    }
-
-    const sig = (await signRes.json()) as {
-      configured?: boolean;
-      cloudName?: string;
-      apiKey?: string;
-      timestamp?: number;
-      folder?: string;
-      signature?: string;
-    };
-
-    if (!sig.configured || !sig.cloudName || !sig.apiKey || !sig.signature || !sig.timestamp) {
-      return { url: URL.createObjectURL(file), mode: 'demo' };
-    }
-
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('api_key', sig.apiKey);
-    formData.append('timestamp', String(sig.timestamp));
-    formData.append('signature', sig.signature);
-    if (sig.folder) {
-      formData.append('folder', sig.folder);
-    }
-
-    const uploadRes = await fetch(
-      `https://api.cloudinary.com/v1_1/${encodeURIComponent(sig.cloudName)}/${resourceType}/upload`,
-      {
-        method: 'POST',
-        body: formData,
-      }
-    );
-    if (!uploadRes.ok) {
-      return { url: URL.createObjectURL(file), mode: 'demo' };
-    }
-    const uploaded = (await uploadRes.json()) as { secure_url?: string };
-    if (uploaded.secure_url) {
-      return { url: uploaded.secure_url, mode: 'cloudinary' };
-    }
-  } catch {
-    // Graceful demo fallback when offline or unconfigured
-  }
-
-  return { url: URL.createObjectURL(file), mode: 'demo' };
+  return uploadSignedMediaWithProgress(file, resourceType, purpose);
 }

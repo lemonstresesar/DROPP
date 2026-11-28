@@ -2,22 +2,36 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  MapPin,
   Minus,
+  Phone,
   Plus,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Trash2,
+  Truck,
   X,
 } from 'lucide-react';
 import type { DroppDictionary } from '../i18n/translations';
 import type {
   LocalCartPreviewItem,
   PaymentMethod,
+  ShippingCarrierId,
   ShopProfile,
   UserSession,
 } from '../types/dropp';
 import { formatFcfa } from '../utils/formatters';
-import { groupCartByVendor } from '../utils/commerce';
+import { computeReferralDiscountFcfa, groupCartByVendor } from '../utils/commerce';
+import { canBuy } from '../utils/permissions';
+
+const CARRIER_OPTIONS: Array<{ id: ShippingCarrierId; label: string }> = [
+  { id: 'coursier', label: 'Coursier express (24h)' },
+  { id: 'finexs', label: 'Finexs Voyages' },
+  { id: 'danay', label: 'Danay Express' },
+  { id: 'touristique', label: 'Touristique Express' },
+  { id: 'retrait_depot', label: 'Retrait dépôt (0 FCFA)' },
+];
 
 interface CartCheckoutDrawerProps {
   t: DroppDictionary;
@@ -34,7 +48,23 @@ interface CartCheckoutDrawerProps {
     deliveryCity: string;
     deliveryNeighborhood: string;
     deliveryPhone: string;
-  }) => { ok: boolean; reason?: string };
+    carrierMap?: Record<string, ShippingCarrierId>;
+  }) => Promise<{ ok: boolean; reason?: string; globalOrderId?: string }>;
+  onInitiateMoMoGateway?: (payload: {
+    method: 'mtn_momo' | 'orange_money';
+    phone: string;
+    amountFcfa: number;
+    orderRef?: string;
+  }) => Promise<{
+    ok: boolean;
+    mode?: 'live' | 'sandbox';
+    provider?: string;
+    transactionId?: string;
+    paymentUrl?: string;
+    ussdPrompt?: string;
+    message?: string;
+    error?: string;
+  }>;
   onViewOrders: () => void;
   onClose: () => void;
 }
@@ -48,33 +78,60 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   onRequireAuth,
   onUpdateQty,
   onCheckout,
+  onInitiateMoMoGateway,
   onViewOrders,
   onClose,
 }) => {
-  const [deliveryCity, setDeliveryCity] = useState(session?.city || 'Douala');
+  const defaultHub = session?.deliveryHubs?.find((h) => h.isDefault) || session?.deliveryHubs?.[0];
+  const defaultMoMo = session?.savedMoMoAccounts?.[0];
+
+  const [deliveryCity, setDeliveryCity] = useState(defaultHub?.city || session?.city || 'Douala');
   const [deliveryNeighborhood, setDeliveryNeighborhood] = useState(
-    session?.neighborhood || 'Akwa'
+    defaultHub?.neighborhood || session?.neighborhood || 'Akwa'
   );
-  const [deliveryPhone, setDeliveryPhone] = useState('677102030');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('mtn_momo');
+  const [deliveryPhone, setDeliveryPhone] = useState(defaultMoMo?.phone || '677102030');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
+    defaultMoMo?.provider || 'mtn_momo'
+  );
+  const [carrierMap, setCarrierMap] = useState<Record<string, ShippingCarrierId>>({});
   const [simulateSuccess, setSimulateSuccess] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [gatewayHint, setGatewayHint] = useState<{
+    ussdPrompt?: string;
+    paymentUrl?: string;
+    message?: string;
+  } | null>(null);
   const [checkoutDone, setCheckoutDone] = useState(false);
   const [attemptSeed, setAttemptSeed] = useState(() => `chk-${Date.now()}`);
 
   const groups = useMemo(
-    () => groupCartByVendor(cartItems, shops, deliveryCity),
-    [cartItems, shops, deliveryCity]
+    () => groupCartByVendor(cartItems, shops, deliveryCity, carrierMap),
+    [cartItems, shops, deliveryCity, carrierMap]
   );
 
-  const grandTotal = useMemo(
-    () => groups.reduce((sum, g) => sum + g.totalFcfa, 0),
+  const subtotalSum = useMemo(
+    () => groups.reduce((sum, g) => sum + g.subtotalFcfa, 0),
     [groups]
   );
+  const shippingSum = useMemo(
+    () => groups.reduce((sum, g) => sum + g.shippingFeeFcfa, 0),
+    [groups]
+  );
+  const referralDiscountFcfa = useMemo(
+    () =>
+      computeReferralDiscountFcfa(
+        subtotalSum,
+        session?.referredByCode,
+        session?.hasCompletedFirstOrder
+      ),
+    [subtotalSum, session?.referredByCode, session?.hasCompletedFirstOrder]
+  );
+  const grandTotal = Math.max(0, subtotalSum + shippingSum - referralDiscountFcfa);
 
-  const handlePay = () => {
+  const handlePay = async () => {
     setErrorMsg('');
+    setGatewayHint(null);
     if (!isOnline) {
       setErrorMsg(t.network.offlineOrderBlocked);
       return;
@@ -83,23 +140,42 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       onRequireAuth();
       return;
     }
+    if (!canBuy(session)) {
+      setErrorMsg(t.errors.suspendedBlocked);
+      return;
+    }
     if (isProcessing) return;
 
     setIsProcessing(true);
-    setTimeout(() => {
-      const result = onCheckout({
+    try {
+      if (paymentMethod !== 'wallet' && simulateSuccess && onInitiateMoMoGateway) {
+        const gw = await onInitiateMoMoGateway({
+          method: paymentMethod,
+          phone: deliveryPhone.trim(),
+          amountFcfa: grandTotal,
+          orderRef: attemptSeed,
+        });
+        if (gw.ok && (gw.ussdPrompt || gw.paymentUrl || gw.message)) {
+          setGatewayHint({
+            ussdPrompt: gw.ussdPrompt,
+            paymentUrl: gw.paymentUrl,
+            message: gw.message,
+          });
+        }
+      }
+
+      const result = await onCheckout({
         idempotencyKey: attemptSeed,
         paymentMethod,
         simulateMobileSuccess: simulateSuccess,
         deliveryCity,
         deliveryNeighborhood,
         deliveryPhone,
+        carrierMap,
       });
-      setIsProcessing(false);
       if (result.ok) {
         setCheckoutDone(true);
       } else {
-        // Generate fresh idempotency key for retry after explicit failure
         setAttemptSeed(`chk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`);
         if (result.reason === 'insufficient_wallet') {
           setErrorMsg(t.cart.errInsufficientWallet);
@@ -107,11 +183,15 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
           setErrorMsg(t.cart.errMobileFailed);
         } else if (result.reason === 'invalid_address') {
           setErrorMsg(t.cart.errInvalidAddress);
+        } else if (result.reason === 'email_unverified') {
+          setErrorMsg(t.errors.emailUnverified);
         } else {
-          setErrorMsg(t.errors.desc);
+          setErrorMsg(t.errors.writeFailed);
         }
       }
-    }, 350);
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   return (
@@ -149,6 +229,16 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
               <p className="text-xs text-[var(--dropp-muted)] max-w-sm mx-auto leading-relaxed">
                 {t.cart.successDesc}
               </p>
+              {gatewayHint && (gatewayHint.ussdPrompt || gatewayHint.message) && (
+                <div className="p-3 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-xs text-left max-w-sm mx-auto space-y-1">
+                  {gatewayHint.message && (
+                    <p className="font-semibold text-[var(--dropp-text)]">{gatewayHint.message}</p>
+                  )}
+                  {gatewayHint.ussdPrompt && (
+                    <p className="text-[var(--dropp-accent)] font-mono">{gatewayHint.ussdPrompt}</p>
+                  )}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -238,6 +328,33 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                       ))}
                     </div>
 
+                    {/* Carrier choice per vendor */}
+                    <div className="border-t border-[var(--dropp-border)] pt-2.5 space-y-2">
+                      <label className="flex items-center justify-between gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1.5 text-[var(--dropp-muted)]">
+                          <Truck className="w-3.5 h-3.5 text-[var(--dropp-accent)]" aria-hidden="true" />
+                          <span>Transporteur</span>
+                        </span>
+                        <select
+                          aria-label={`Transporteur ${group.shopName}`}
+                          value={carrierMap[group.shopId] || 'coursier'}
+                          onChange={(e) =>
+                            setCarrierMap((prev) => ({
+                              ...prev,
+                              [group.shopId]: e.target.value as ShippingCarrierId,
+                            }))
+                          }
+                          className="min-h-[34px] px-2.5 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+                        >
+                          {CARRIER_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+
                     <div className="border-t border-[var(--dropp-border)] pt-2.5 space-y-1 text-xs">
                       <div className="flex justify-between text-[var(--dropp-muted)]">
                         <span>{t.cart.vendorSubtotal}</span>
@@ -258,9 +375,27 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
               <p className="text-[11px] text-[var(--dropp-muted)]">{t.cart.freeShippingNote}</p>
 
-              {/* Delivery Address */}
+              {/* Delivery Address + Saved Hubs Quick-Picks */}
               <div className="space-y-3 border-t border-[var(--dropp-border)] pt-4">
                 <h3 className="text-xs font-semibold text-[var(--dropp-text)]">{t.cart.deliverySection}</h3>
+                {session?.deliveryHubs && session.deliveryHubs.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {session.deliveryHubs.map((hub) => (
+                      <button
+                        key={hub.id}
+                        type="button"
+                        onClick={() => {
+                          setDeliveryCity(hub.city);
+                          setDeliveryNeighborhood(hub.neighborhood);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[var(--dropp-accent)] text-[11px] font-medium text-[var(--dropp-text)] inline-flex items-center gap-1"
+                      >
+                        <MapPin className="w-3 h-3 text-[var(--dropp-accent)]" aria-hidden="true" />
+                        <span>{hub.label} ({hub.city})</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-2.5">
                   <select
                     aria-label={t.auth.cityLabel}
@@ -283,6 +418,26 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     className="min-h-[44px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)] placeholder:text-[var(--dropp-muted)]"
                   />
                 </div>
+                {session?.savedMoMoAccounts && session.savedMoMoAccounts.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {session.savedMoMoAccounts.map((acc) => (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        onClick={() => {
+                          setPaymentMethod(acc.provider);
+                          setDeliveryPhone(acc.phone);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[var(--dropp-accent)] text-[11px] font-medium text-[var(--dropp-text)] inline-flex items-center gap-1"
+                      >
+                        <Phone className="w-3 h-3 text-[var(--dropp-accent)]" aria-hidden="true" />
+                        <span>
+                          {acc.provider === 'orange_money' ? 'OM' : 'MoMo'} · {acc.phone}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <input
                   type="tel"
                   value={deliveryPhone}
@@ -375,6 +530,15 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
         {groups.length > 0 && !checkoutDone && (
           <div className="p-5 border-t border-[var(--dropp-border)] bg-[var(--dropp-bg)] space-y-3">
+            {referralDiscountFcfa > 0 && (
+              <div className="flex items-center justify-between text-xs text-emerald-500 font-semibold">
+                <span className="inline-flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Remise 1ère commande parrainage (-5%)</span>
+                </span>
+                <span className="tabular-nums">-{formatFcfa(referralDiscountFcfa)}</span>
+              </div>
+            )}
             <div className="flex items-center justify-between text-sm">
               <span className="text-[var(--dropp-muted)]">{t.cart.grandTotal}</span>
               <span className="text-xl font-bold text-[var(--dropp-text)] tabular-nums">
@@ -397,3 +561,4 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     </div>
   );
 };
+

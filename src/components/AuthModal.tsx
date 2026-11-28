@@ -15,12 +15,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ t, onClose }) => {
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [city, setCity] = useState('Douala');
+  const [referralCodeInput, setReferralCodeInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setInfoMsg('');
     setLoading(true);
     try {
       const [
@@ -29,6 +32,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ t, onClose }) => {
           signInWithEmailAndPassword,
           createUserWithEmailAndPassword,
           updateProfile,
+          sendEmailVerification,
         },
         { doc, setDoc, serverTimestamp },
       ] = await Promise.all([
@@ -44,23 +48,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({ t, onClose }) => {
         if (displayName.trim()) {
           await updateProfile(cred.user, { displayName: displayName.trim() });
         }
-        // Safe client profile creation (role locked to 'client' by Firestore rules)
-        await setDoc(doc(db, 'users', cred.user.uid), {
+        const suffix =
+          cred.user.uid.slice(0, 6).toUpperCase().replace(/[^A-Z0-9]/g, 'X') || 'USER01';
+        const cleanReferredBy = referralCodeInput.trim().toUpperCase();
+        const userDoc: Record<string, unknown> = {
           uid: cred.user.uid,
           displayName: displayName.trim() || 'Client DROPP',
           role: 'client',
           vendorStatus: 'none',
           isCertified: false,
           city,
+          neighborhood: city === 'Yaoundé' ? 'Bastos' : 'Akwa',
+          referralCode: `DROPP-${suffix}`,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        }).catch(() => undefined);
+        };
+        if (cleanReferredBy.startsWith('DROPP-') && cleanReferredBy.length >= 7) {
+          userDoc.referredByCode = cleanReferredBy;
+        }
+        await setDoc(doc(db, 'users', cred.user.uid), userDoc);
 
         await setDoc(doc(db, 'users', cred.user.uid, 'private', 'info'), {
           uid: cred.user.uid,
-          email: email.trim(),
+          email: email.trim().toLowerCase(),
           updatedAt: serverTimestamp(),
-        }).catch(() => undefined);
+        });
+
+        await sendEmailVerification(cred.user).catch(() => undefined);
       }
       onClose();
     } catch (err) {
@@ -86,8 +100,32 @@ export const AuthModal: React.FC<AuthModalProps> = ({ t, onClose }) => {
     }
   };
 
+  const handleForgotPassword = async () => {
+    setErrorMsg('');
+    setInfoMsg('');
+    const targetEmail = email.trim();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      setErrorMsg(t.auth.resetEmailRequired);
+      return;
+    }
+    setLoading(true);
+    try {
+      const [{ auth }, { sendPasswordResetEmail }] = await Promise.all([
+        getFirebaseServices(),
+        import('firebase/auth'),
+      ]);
+      await sendPasswordResetEmail(auth, targetEmail);
+      setInfoMsg(t.auth.resetSentNotice);
+    } catch {
+      setErrorMsg(t.auth.genericAuthError);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleGoogleSignIn = async () => {
     setErrorMsg('');
+    setInfoMsg('');
     setLoading(true);
     try {
       const [{ auth }, { GoogleAuthProvider, signInWithPopup }] = await Promise.all([
@@ -114,7 +152,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ t, onClose }) => {
         aria-modal="true"
         aria-label={mode === 'login' ? t.auth.loginTitle : t.auth.signupTitle}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-[var(--dropp-elevated)] border-t sm:border border-[var(--dropp-border)] rounded-t-3xl sm:rounded-2xl p-6 shadow-2xl"
+        className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-[var(--dropp-elevated)] border-t sm:border border-[var(--dropp-border)] rounded-t-3xl sm:rounded-2xl p-6 shadow-2xl"
       >
         <div className="flex items-center justify-between mb-5">
           <DroppLogo />
@@ -138,6 +176,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ t, onClose }) => {
             className="mt-4 p-3 rounded-xl bg-[#E5484D]/12 border border-[#E5484D]/40 text-xs text-[#B42328] dark:text-[#FCA5A5] leading-relaxed"
           >
             {errorMsg}
+          </div>
+        )}
+
+        {infoMsg && (
+          <div
+            role="status"
+            className="mt-4 p-3 rounded-xl bg-[#16A34A]/15 border border-[#16A34A]/40 text-xs text-[#15803D] dark:text-[#86EFAC] leading-relaxed"
+          >
+            {infoMsg}
           </div>
         )}
 
@@ -175,6 +222,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({ t, onClose }) => {
                   <option value="Garoua">Garoua</option>
                 </select>
               </div>
+              <div>
+                <label htmlFor="auth-referral" className="block text-xs font-medium text-[var(--dropp-muted)] mb-1">
+                  {t.auth.referralOptionalLabel}
+                </label>
+                <input
+                  id="auth-referral"
+                  type="text"
+                  maxLength={24}
+                  placeholder="DROPP-AKWA01"
+                  value={referralCodeInput}
+                  onChange={(e) => setReferralCodeInput(e.target.value.toUpperCase())}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-sm text-[var(--dropp-text)] focus:outline-none focus:border-[var(--dropp-accent)]"
+                />
+              </div>
             </>
           )}
 
@@ -194,9 +255,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({ t, onClose }) => {
           </div>
 
           <div>
-            <label htmlFor="auth-password" className="block text-xs font-medium text-[var(--dropp-muted)] mb-1">
-              {t.auth.passwordLabel}
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label htmlFor="auth-password" className="block text-xs font-medium text-[var(--dropp-muted)]">
+                {t.auth.passwordLabel}
+              </label>
+              {mode === 'login' && (
+                <button
+                  type="button"
+                  onClick={handleForgotPassword}
+                  className="text-xs font-semibold text-[#FF5A1F] hover:underline"
+                >
+                  {t.auth.forgotPasswordBtn}
+                </button>
+              )}
+            </div>
             <input
               id="auth-password"
               type="password"
@@ -237,6 +309,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ t, onClose }) => {
           type="button"
           onClick={() => {
             setErrorMsg('');
+            setInfoMsg('');
             setMode((m) => (m === 'login' ? 'signup' : 'login'));
           }}
           className="mt-4 w-full min-h-[44px] text-xs font-medium text-[var(--dropp-muted)] hover:text-[var(--dropp-text)]"

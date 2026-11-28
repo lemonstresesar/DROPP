@@ -11,28 +11,40 @@ import {
   Plus,
   Search,
   Share2,
+  Ship,
   ShoppingBag,
   Check,
+  Volume2,
+  VolumeX,
   Zap,
 } from 'lucide-react';
 import type { DroppDictionary } from '../i18n/translations';
-import type { FeedPost, FeedSubTab, LanguageCode, ShopProfile } from '../types/dropp';
+import type { FeedPost, FeedSubTab, LanguageCode, ShopProfile, UserSession } from '../types/dropp';
 import { formatCompactCount, formatFcfa } from '../utils/formatters';
 import { buildCloudinaryMediaUrl } from '../utils/cloudinary';
+import { isPostDeleted } from '../utils/commerce';
+import { canBuy, canLikeAndComment, isSuspendedVendor } from '../utils/permissions';
 
 interface FeedScreenProps {
   t: DroppDictionary;
   lang: LanguageCode;
+  session: UserSession | null;
   posts: FeedPost[];
   shops: ShopProfile[];
+  catalogLoading?: boolean;
+  catalogError?: string | null;
+  onRetryCatalog?: () => void;
   likedIds: string[];
   bookmarkedIds: string[];
   followedShopIds: string[];
   cartCount: number;
   dataSaver: boolean;
   isSlowNetwork: boolean;
+  videoMuted?: boolean;
+  onToggleMute?: () => void;
   initialPostId?: string | null;
   onRequireAuth: () => void;
+  onRoleBlocked?: () => void;
   isAuthenticated: boolean;
   onToggleLike: (postId: string, forceLike?: boolean) => void;
   onToggleBookmark: (postId: string) => void;
@@ -43,6 +55,7 @@ interface FeedScreenProps {
   onOpenShopProfile: (shopId: string) => void;
   onOpenStory: (shop: ShopProfile) => void;
   onOpenSearch: () => void;
+  onSearchHashtag?: (tag: string) => void;
   onPostVisible: (postId: string) => void;
 }
 
@@ -55,16 +68,23 @@ interface HeartBurst {
 export const FeedScreen: React.FC<FeedScreenProps> = ({
   t,
   lang,
+  session,
   posts,
   shops,
+  catalogLoading,
+  catalogError,
+  onRetryCatalog,
   likedIds,
   bookmarkedIds,
   followedShopIds,
   cartCount,
   dataSaver,
   isSlowNetwork,
+  videoMuted = true,
+  onToggleMute,
   initialPostId,
   onRequireAuth,
+  onRoleBlocked,
   isAuthenticated,
   onToggleLike,
   onToggleBookmark,
@@ -75,10 +95,12 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
   onOpenShopProfile,
   onOpenStory,
   onOpenSearch,
+  onSearchHashtag,
   onPostVisible,
 }) => {
   const [subTab, setSubTab] = useState<FeedSubTab>('foryou');
   const [activeIndex, setActiveIndex] = useState<number>(0);
+  const [playbackRate, setPlaybackRate] = useState<1 | 1.5 | 2>(1);
   const [pausedMap, setPausedMap] = useState<Record<string, boolean>>({});
   const [manualPlayMap, setManualPlayMap] = useState<Record<string, boolean>>({});
   const [expandedDescMap, setExpandedDescMap] = useState<Record<string, boolean>>({});
@@ -90,8 +112,9 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
   const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const visiblePosts = useMemo(() => {
-    if (subTab === 'foryou') return posts;
-    return posts.filter((p) => followedShopIds.includes(p.shopId));
+    const active = posts.filter((p) => !isPostDeleted(p));
+    if (subTab === 'foryou') return active;
+    return active.filter((p) => followedShopIds.includes(p.shopId));
   }, [posts, subTab, followedShopIds]);
 
   const followedStories = useMemo(
@@ -188,6 +211,9 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
     }, 700);
   }, []);
 
+  const userCanLike = canLikeAndComment(session);
+  const userCanPurchase = !session || canBuy(session);
+
   const handleVideoSurfaceTap = useCallback(
     (e: React.MouseEvent<HTMLDivElement>, post: FeedPost) => {
       const now = Date.now();
@@ -198,11 +224,15 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
       if (lastTapRef.current && lastTapRef.current.postId === post.postId && now - lastTapRef.current.time < 280) {
         if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
         lastTapRef.current = null;
-        spawnHeart(post.postId, x, y);
         if (!isAuthenticated) {
           onRequireAuth();
           return;
         }
+        if (!userCanLike) {
+          onRoleBlocked?.();
+          return;
+        }
+        spawnHeart(post.postId, x, y);
         onToggleLike(post.postId, true);
         return;
       }
@@ -218,7 +248,22 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         setPausedMap((prev) => ({ ...prev, [post.postId]: !prev[post.postId] }));
       }, 240);
     },
-    [dataSaver, isAuthenticated, manualPlayMap, onRequireAuth, onToggleLike, spawnHeart]
+    [dataSaver, isAuthenticated, manualPlayMap, onRequireAuth, onRoleBlocked, onToggleLike, spawnHeart, userCanLike]
+  );
+
+  const handleLikeButton = useCallback(
+    (postId: string) => {
+      if (!isAuthenticated) {
+        onRequireAuth();
+        return;
+      }
+      if (!userCanLike) {
+        onRoleBlocked?.();
+        return;
+      }
+      onToggleLike(postId);
+    },
+    [isAuthenticated, onRequireAuth, onRoleBlocked, onToggleLike, userCanLike]
   );
 
   const handleAuthenticatedAction = useCallback(
@@ -227,20 +272,46 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         onRequireAuth();
         return;
       }
+      if (isSuspendedVendor(session)) {
+        onRoleBlocked?.();
+        return;
+      }
       fn();
     },
-    [isAuthenticated, onRequireAuth]
+    [isAuthenticated, onRequireAuth, onRoleBlocked, session]
   );
 
   return (
     <div className="relative w-full h-full flex items-center justify-center bg-[var(--dropp-bg)]">
       {/* Top Floating Navigation Tabs + Search */}
       <header className="absolute top-0 left-1/2 -translate-x-1/2 w-full lg:max-w-[410px] lg:top-4 z-30 flex items-center justify-between px-4 pt-3 pb-2 bg-gradient-to-b from-black/80 via-black/35 to-transparent pointer-events-none">
-        <div className="w-11 shrink-0 flex items-center">
+        <div className="shrink-0 flex items-center gap-1 pointer-events-auto">
+          {onToggleMute && (
+            <button
+              type="button"
+              onClick={onToggleMute}
+              aria-label={videoMuted ? 'Activer le son' : 'Couper le son'}
+              className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-full text-white hover:bg-white/10 transition-colors"
+            >
+              {videoMuted ? (
+                <VolumeX className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Volume2 className="w-4 h-4 text-[#FF5A1F]" aria-hidden="true" />
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setPlaybackRate((r) => (r === 1 ? 1.5 : r === 1.5 ? 2 : 1))}
+            aria-label={`Vitesse ${playbackRate}x`}
+            className="min-w-[32px] min-h-[32px] px-1.5 rounded-lg text-[11px] font-bold text-white/90 hover:bg-white/10 tabular-nums"
+          >
+            {playbackRate}x
+          </button>
           {(dataSaver || isSlowNetwork) && (
             <span
               title={t.network.dataSaverHint}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#F5A524] pointer-events-auto"
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#F5A524]"
             >
               <Zap className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">480p</span>
@@ -320,7 +391,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                     className="w-full h-full rounded-full object-cover border-2 border-black"
                   />
                 </span>
-                <span className="text-[11px] font-medium text-white drop-shadow max-w-[64px] truncate">
+                <span className="text-[11px] font-medium text-white drop-shadow whitespace-nowrap">
                   {shop.name.split(' ')[0]}
                 </span>
               </button>
@@ -329,8 +400,27 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         </div>
       )}
 
-      {/* Empty Following State */}
-      {subTab === 'following' && visiblePosts.length === 0 ? (
+      {/* Loading / Error / Empty Catalog / Empty Following States */}
+      {catalogLoading && posts.length === 0 ? (
+        <div className="max-w-sm px-6 text-center space-y-3">
+          <div className="w-10 h-10 rounded-full border-2 border-[#FF5A1F] border-t-transparent animate-spin mx-auto" />
+          <p className="text-sm text-[var(--dropp-muted)]">…</p>
+        </div>
+      ) : catalogError && posts.length === 0 ? (
+        <div className="max-w-sm px-6 text-center space-y-3">
+          <p className="text-sm font-semibold text-[#FCA5A5]">{t.errors.catalogLoadDesc}</p>
+          <p className="text-xs text-[var(--dropp-muted)]">{catalogError}</p>
+          {onRetryCatalog && (
+            <button
+              type="button"
+              onClick={onRetryCatalog}
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold transition-colors"
+            >
+              {t.errors.retry}
+            </button>
+          )}
+        </div>
+      ) : subTab === 'following' && visiblePosts.length === 0 ? (
         <div className="max-w-sm px-6 text-center">
           <h2 className="text-lg font-semibold text-[var(--dropp-text)]">{t.feed.noFollowingTitle}</h2>
           <p className="mt-2 text-sm text-[var(--dropp-muted)]">{t.feed.noFollowingDesc}</p>
@@ -341,6 +431,19 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
           >
             {t.feed.discoverForYou}
           </button>
+        </div>
+      ) : visiblePosts.length === 0 ? (
+        <div className="max-w-sm px-6 text-center space-y-3">
+          <p className="text-sm text-[var(--dropp-muted)]">{t.errors.emptyCatalog}</p>
+          {onRetryCatalog && (
+            <button
+              type="button"
+              onClick={onRetryCatalog}
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-[var(--dropp-text)] text-xs font-bold"
+            >
+              {t.errors.retry}
+            </button>
+          )}
         </div>
       ) : (
         <div className="relative w-full h-full lg:w-auto lg:flex lg:items-center lg:gap-4">
@@ -389,6 +492,8 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                       src={videoSrc}
                       poster={posterSrc}
                       shouldPlay={shouldAutoplay}
+                      muted={videoMuted}
+                      playbackRate={playbackRate}
                       onReady={() =>
                         setVideoReadyMap((prev) =>
                           prev[post.postId] ? prev : { ...prev, [post.postId]: true }
@@ -484,7 +589,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                     {/* Like */}
                     <button
                       type="button"
-                      onClick={() => handleAuthenticatedAction(() => onToggleLike(post.postId))}
+                      onClick={() => handleLikeButton(post.postId)}
                       aria-label={`${t.actions.like} ${post.title}`}
                       aria-pressed={isLiked}
                       className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-white"
@@ -546,21 +651,23 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                     </button>
 
                     {/* Quick Cart / Order */}
-                    <button
-                      type="button"
-                      onClick={() => onOpenOrder(post)}
-                      aria-label={`${t.actions.cart} — ${post.title}`}
-                      className="relative min-w-[44px] min-h-[44px] flex flex-col items-center justify-center text-white"
-                    >
-                      <span className="w-10 h-10 rounded-full bg-black/80 border border-[#FF5A1F]/50 flex items-center justify-center">
-                        <ShoppingBag className="w-5 h-5 text-[#FF5A1F]" aria-hidden="true" />
-                      </span>
-                      {cartCount > 0 && (
-                        <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FF5A1F] text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
-                          {cartCount}
+                    {userCanPurchase && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenOrder(post)}
+                        aria-label={`${t.actions.cart} — ${post.title}`}
+                        className="relative min-w-[44px] min-h-[44px] flex flex-col items-center justify-center text-white"
+                      >
+                        <span className="w-10 h-10 rounded-full bg-black/80 border border-[#FF5A1F]/50 flex items-center justify-center">
+                          <ShoppingBag className="w-5 h-5 text-[#FF5A1F]" aria-hidden="true" />
                         </span>
-                      )}
-                    </button>
+                        {cartCount > 0 && (
+                          <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FF5A1F] text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
+                            {cartCount}
+                          </span>
+                        )}
+                      </button>
+                    )}
                   </div>
 
                   {/* Bottom-Left Overlay: Shop, Certified, Collapsible Description, Price FCFA, MOQ, Commander CTA */}
@@ -583,6 +690,12 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                         </span>
                       )}
                       <span className="text-xs text-zinc-300">· {post.city}</span>
+                      {post.isContainerArrival && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300">
+                          <Ship className="w-3 h-3" aria-hidden="true" />
+                          <span>{post.containerRef || 'PAD/PAK'}</span>
+                        </span>
+                      )}
                     </div>
 
                     <h2 className="text-[15px] font-semibold text-white leading-snug line-clamp-1">
@@ -590,7 +703,25 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                     </h2>
 
                     <div className="text-xs text-zinc-200 leading-relaxed max-w-[290px]">
-                      <p className={isExpanded ? '' : 'line-clamp-2'}>{post.description}</p>
+                      <p className={isExpanded ? '' : 'line-clamp-2'}>
+                        {post.description.split(/(#[\wÀ-ÿ_-]+)/g).map((part, pIdx) =>
+                          part.startsWith('#') && part.length > 1 ? (
+                            <button
+                              key={pIdx}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSearchHashtag?.(part);
+                              }}
+                              className="text-[#FF8A5B] font-semibold hover:underline mr-0.5"
+                            >
+                              {part}
+                            </button>
+                          ) : (
+                            <React.Fragment key={pIdx}>{part}</React.Fragment>
+                          )
+                        )}
+                      </p>
                       <button
                         type="button"
                         onClick={() =>
@@ -615,13 +746,15 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onOpenOrder(post)}
-                      className="mt-0.5 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] active:scale-[0.98] text-white text-sm font-bold shadow-lg shadow-[#FF5A1F]/25 transition-all whitespace-nowrap"
-                    >
-                      {t.feed.orderNow}
-                    </button>
+                    {userCanPurchase && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenOrder(post)}
+                        className="mt-0.5 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] active:scale-[0.98] text-white text-sm font-bold shadow-lg shadow-[#FF5A1F]/25 transition-all whitespace-nowrap"
+                      >
+                        {t.feed.orderNow}
+                      </button>
+                    )}
                   </div>
                 </article>
               );
@@ -659,11 +792,32 @@ interface VideoElementProps {
   src: string;
   poster: string;
   shouldPlay: boolean;
+  muted: boolean;
+  playbackRate: number;
   onReady: () => void;
 }
 
-const VideoElement: React.FC<VideoElementProps> = ({ src, poster, shouldPlay, onReady }) => {
+const VideoElement: React.FC<VideoElementProps> = ({
+  src,
+  poster,
+  shouldPlay,
+  muted,
+  playbackRate,
+  onReady,
+}) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = muted;
+  }, [muted]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.playbackRate = playbackRate;
+  }, [playbackRate]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -682,7 +836,7 @@ const VideoElement: React.FC<VideoElementProps> = ({ src, poster, shouldPlay, on
       ref={videoRef}
       src={src}
       poster={poster}
-      muted
+      muted={muted}
       loop
       playsInline
       preload={shouldPlay ? 'auto' : 'metadata'}

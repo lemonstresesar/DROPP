@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  BadgeCheck,
   Check,
   Clock,
   Copy,
+  Heart,
   Minus,
   Plus,
   RotateCcw,
@@ -13,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { DroppDictionary } from '../i18n/translations';
 import type {
+  DirectoryEntry,
   FeedPost,
   LocalCartPreviewItem,
   PostComment,
@@ -20,6 +23,13 @@ import type {
   UserSession,
 } from '../types/dropp';
 import { formatFcfa, getUnitPriceForQty } from '../utils/formatters';
+import { computeReferralDiscountFcfa } from '../utils/commerce';
+import {
+  canCreateRfq,
+  canRequestVendorKyc,
+  isApprovedVendorUser,
+  isPendingVendorUser,
+} from '../utils/permissions';
 
 interface SheetWrapperProps {
   title: string;
@@ -69,9 +79,18 @@ interface CommentsSheetProps {
   post: FeedPost;
   comments: PostComment[];
   isAuthenticated: boolean;
+  currentUserId?: string;
+  canComment?: boolean;
+  blockedHint?: string;
   onRequireAuth: () => void;
-  onAddComment: (postId: string, text: string) => void;
+  onAddComment: (
+    postId: string,
+    text: string,
+    options?: { parentId?: string; mentions?: string[] }
+  ) => void;
+  onToggleCommentLike?: (postId: string, commentId: string) => void;
   onRetryComment: (postId: string, commentId: string) => void;
+  onSelectMentionShop?: (handle: string) => void;
   onClose: () => void;
 }
 
@@ -80,12 +99,49 @@ export const CommentsSheet: React.FC<CommentsSheetProps> = ({
   post,
   comments,
   isAuthenticated,
+  currentUserId,
+  canComment = true,
+  blockedHint,
   onRequireAuth,
   onAddComment,
+  onToggleCommentLike,
   onRetryComment,
+  onSelectMentionShop,
   onClose,
 }) => {
   const [text, setText] = useState('');
+  const [replyTo, setReplyTo] = useState<{ commentId: string; authorName: string } | null>(null);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionSuggestions, setMentionSuggestions] = useState<DirectoryEntry[]>([]);
+
+  useEffect(() => {
+    const match = text.match(/@([a-zA-Z0-9_.-]{1,24})$/);
+    if (!match) {
+      setMentionQuery(null);
+      setMentionSuggestions([]);
+      return;
+    }
+    const q = match[1];
+    setMentionQuery(q);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/directory?q=${encodeURIComponent(q)}`);
+        if (!res.ok) return;
+        const json = (await res.json()) as { entries?: DirectoryEntry[] };
+        setMentionSuggestions(Array.isArray(json.entries) ? json.entries.slice(0, 6) : []);
+      } catch {
+        setMentionSuggestions([]);
+      }
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [text]);
+
+  const applyMention = (handle: string) => {
+    const cleanHandle = handle.startsWith('@') ? handle : `@${handle}`;
+    setText((prev) => prev.replace(/@([a-zA-Z0-9_.-]{1,24})$/, `${cleanHandle} `));
+    setMentionQuery(null);
+    setMentionSuggestions([]);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,9 +149,119 @@ export const CommentsSheet: React.FC<CommentsSheetProps> = ({
       onRequireAuth();
       return;
     }
+    if (!canComment) return;
     if (!text.trim()) return;
-    onAddComment(post.postId, text);
+    const mentions = Array.from(
+      new Set((text.match(/@([a-zA-Z0-9_.-]+)/g) || []).map((m) => m.slice(1)))
+    );
+    onAddComment(post.postId, text, {
+      parentId: replyTo?.commentId,
+      mentions,
+    });
     setText('');
+    setReplyTo(null);
+    setMentionSuggestions([]);
+  };
+
+  const topLevelComments = comments.filter((c) => !c.parentId);
+  const repliesByParent = comments.reduce<Record<string, PostComment[]>>((acc, c) => {
+    if (c.parentId) {
+      acc[c.parentId] = [...(acc[c.parentId] || []), c];
+    }
+    return acc;
+  }, {});
+
+  const renderCommentText = (raw: string) =>
+    raw.split(/(@[a-zA-Z0-9_.-]+)/g).map((part, i) =>
+      part.startsWith('@') && part.length > 1 ? (
+        <button
+          key={i}
+          type="button"
+          onClick={() => onSelectMentionShop?.(part)}
+          className="text-[var(--dropp-accent)] font-semibold hover:underline"
+        >
+          {part}
+        </button>
+      ) : (
+        <React.Fragment key={i}>{part}</React.Fragment>
+      )
+    );
+
+  const renderCommentCard = (c: PostComment, isReply = false) => {
+    const isLiked = Boolean(currentUserId && c.likedByUserIds?.includes(currentUserId));
+    return (
+      <div
+        key={c.commentId}
+        className={`flex flex-col gap-1 ${
+          isReply
+            ? 'ml-4 pl-3 border-l border-[var(--dropp-border)] pt-2'
+            : 'border-b border-[var(--dropp-border)] pb-3 last:border-0'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-xs font-semibold text-[var(--dropp-muted)]">
+              {c.authorName}
+            </span>
+            {c.authorRole === 'vendor' && (
+              <span className="px-1.5 py-0.5 rounded bg-[var(--dropp-accent)]/15 text-[var(--dropp-accent)] text-[10px] font-bold">
+                Vendeur
+              </span>
+            )}
+            {c.isVerifiedPurchase && (
+              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 text-[10px] font-semibold">
+                {t.product.verifiedPurchase}
+              </span>
+            )}
+            {c.isDemo && (
+              <span className="text-[10px] font-normal text-[var(--dropp-muted)]/80">
+                · {t.product.demoBadge}
+              </span>
+            )}
+          </div>
+          {c.deliveryStatus === 'pending' && (
+            <span className="inline-flex items-center gap-1 text-[11px] text-[#9A5B00] dark:text-[#F5A524]">
+              <Clock className="w-3 h-3" aria-hidden="true" />
+              {t.sheets.statusPending}
+            </span>
+          )}
+          {c.deliveryStatus === 'failed' && (
+            <button
+              type="button"
+              onClick={() => onRetryComment(post.postId, c.commentId)}
+              className="inline-flex items-center gap-1 text-[11px] text-[#B42328] dark:text-[#FCA5A5] hover:underline"
+            >
+              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+              {t.sheets.statusFailed}
+            </button>
+          )}
+        </div>
+        <p className="text-sm text-[var(--dropp-text)] leading-relaxed">{renderCommentText(c.text)}</p>
+        <div className="flex items-center gap-4 text-[11px] text-[var(--dropp-muted)] pt-0.5">
+          {onToggleCommentLike && c.deliveryStatus !== 'pending' && (
+            <button
+              type="button"
+              onClick={() => onToggleCommentLike(post.postId, c.commentId)}
+              className={`inline-flex items-center gap-1 hover:text-[var(--dropp-text)] ${
+                isLiked ? 'text-[#FF5A1F] font-semibold' : ''
+              }`}
+            >
+              <Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-[#FF5A1F]' : ''}`} aria-hidden="true" />
+              <span className="tabular-nums">{c.likesCount || 0}</span>
+            </button>
+          )}
+          {!isReply && isAuthenticated && canComment && (
+            <button
+              type="button"
+              onClick={() => setReplyTo({ commentId: c.commentId, authorName: c.authorName })}
+              className="hover:text-[var(--dropp-text)] font-medium"
+            >
+              Répondre
+            </button>
+          )}
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -108,47 +274,74 @@ export const CommentsSheet: React.FC<CommentsSheetProps> = ({
         {comments.length === 0 ? (
           <p className="text-sm text-[var(--dropp-muted)] text-center py-6">{t.sheets.commentsEmpty}</p>
         ) : (
-          comments.map((c) => (
-            <div key={c.commentId} className="flex flex-col gap-1 border-b border-[var(--dropp-border)] pb-3 last:border-0">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--dropp-muted)]">{c.authorName}</span>
-                {c.deliveryStatus === 'pending' && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-[#9A5B00] dark:text-[#F5A524]">
-                    <Clock className="w-3 h-3" aria-hidden="true" />
-                    {t.sheets.statusPending}
-                  </span>
-                )}
-                {c.deliveryStatus === 'failed' && (
-                  <button
-                    type="button"
-                    onClick={() => onRetryComment(post.postId, c.commentId)}
-                    className="inline-flex items-center gap-1 text-[11px] text-[#B42328] dark:text-[#FCA5A5] hover:underline"
-                  >
-                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                    {t.sheets.statusFailed}
-                  </button>
-                )}
-              </div>
-              <p className="text-sm text-[var(--dropp-text)] leading-relaxed">{c.text}</p>
+          topLevelComments.map((c) => (
+            <div key={c.commentId} className="space-y-2">
+              {renderCommentCard(c, false)}
+              {(repliesByParent[c.commentId] || []).map((reply) => renderCommentCard(reply, true))}
             </div>
           ))
         )}
       </div>
 
+      {mentionQuery !== null && mentionSuggestions.length > 0 && (
+        <div className="mb-2 p-1.5 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border-strong)] space-y-1">
+          {mentionSuggestions.map((entry) => (
+            <button
+              key={`${entry.kind}-${entry.uid}-${entry.handle}`}
+              type="button"
+              onClick={() => applyMention(entry.handle)}
+              className="w-full px-2.5 py-2 rounded-lg hover:bg-[var(--dropp-surface-alt)] flex items-center justify-between text-xs text-left"
+            >
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--dropp-text)]">
+                <span>@{entry.handle.replace(/^@/, '')}</span>
+                {entry.isCertified && (
+                  <BadgeCheck className="w-3.5 h-3.5 text-[var(--dropp-accent)]" aria-hidden="true" />
+                )}
+              </span>
+              <span className="text-[11px] text-[var(--dropp-muted)]">
+                {entry.displayName} · {entry.kind === 'shop' ? 'Boutique' : 'Membre'}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {replyTo && (
+        <div className="mb-2 px-3 py-1.5 rounded-lg bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex items-center justify-between text-xs text-[var(--dropp-muted)]">
+          <span>Réponse à {replyTo.authorName}</span>
+          <button
+            type="button"
+            onClick={() => setReplyTo(null)}
+            aria-label={t.actions.cancel}
+            className="text-[var(--dropp-text)] hover:text-[#FF5A1F]"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       <form onSubmit={handleSubmit} className="sticky bottom-0 pt-3 bg-[var(--dropp-elevated)] border-t border-[var(--dropp-border)] flex items-center gap-2">
         <input
           type="text"
           value={text}
+          disabled={isAuthenticated && !canComment}
           onChange={(e) => setText(e.target.value)}
-          placeholder={isAuthenticated ? t.sheets.commentPlaceholder : t.sheets.loginToInteract}
+          placeholder={
+            !isAuthenticated
+              ? t.sheets.loginToInteract
+              : !canComment
+              ? blockedHint || t.errors.suspendedBlocked
+              : `${t.sheets.commentPlaceholder} (@tag)`
+          }
           aria-label={t.sheets.commentPlaceholder}
           maxLength={400}
-          className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-sm text-[var(--dropp-text)] placeholder:text-[var(--dropp-muted)] focus:outline-none focus:border-[var(--dropp-accent)]"
+          className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-sm text-[var(--dropp-text)] placeholder:text-[var(--dropp-muted)] focus:outline-none focus:border-[var(--dropp-accent)] disabled:opacity-50"
         />
         <button
           type="submit"
+          disabled={isAuthenticated && !canComment}
           aria-label={t.sheets.sendComment}
-          className="min-w-[44px] min-h-[44px] px-4 rounded-xl bg-[#FF5A1F] text-white font-bold text-sm flex items-center justify-center hover:bg-[#E54E19] transition-colors shrink-0"
+          className="min-w-[44px] min-h-[44px] px-4 rounded-xl bg-[#FF5A1F] text-white font-bold text-sm flex items-center justify-center hover:bg-[#E54E19] transition-colors shrink-0 disabled:opacity-40"
         >
           <Send className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -161,6 +354,9 @@ interface QuickOrderSheetProps {
   t: DroppDictionary;
   post: FeedPost;
   cartCount: number;
+  canOrder?: boolean;
+  blockedHint?: string;
+  firstOrderReferralDiscountEligible?: boolean;
   onAddToCart: (item: LocalCartPreviewItem) => void;
   onOpenCart: () => void;
   onClose: () => void;
@@ -170,17 +366,20 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
   t,
   post,
   cartCount,
+  canOrder = true,
+  blockedHint,
+  firstOrderReferralDiscountEligible = false,
   onAddToCart,
   onOpenCart,
   onClose,
 }) => {
-  const firstInStock = post.variants.find((v) => v.stock > 0) || post.variants[0];
-  const [selectedVariantId, setSelectedVariantId] = useState(firstInStock?.id || '');
+  const defaultVariant = post.variants[0];
+  const [selectedVariantId, setSelectedVariantId] = useState(defaultVariant?.id || '');
   const [isSample, setIsSample] = useState(false);
   const [qty, setQty] = useState(post.moq);
   const [addedFeedback, setAddedFeedback] = useState(false);
 
-  const selectedVariant = post.variants.find((v) => v.id === selectedVariantId) || firstInStock;
+  const selectedVariant = post.variants.find((v) => v.id === selectedVariantId) || defaultVariant;
   const effectiveQty = isSample ? 1 : qty;
   const unitPrice = isSample
     ? (post.samplePriceFcfa ?? post.priceFcfa) + (selectedVariant?.priceDeltaFcfa || 0)
@@ -191,9 +390,12 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
         selectedVariant?.priceDeltaFcfa || 0
       );
   const totalFcfa = unitPrice * effectiveQty;
+  const referralPreviewDiscount = firstOrderReferralDiscountEligible
+    ? computeReferralDiscountFcfa(totalFcfa, 'DROPP-REF', false)
+    : 0;
 
   const handleAdd = () => {
-    if (!selectedVariant || selectedVariant.stock === 0) return;
+    if (!selectedVariant) return;
     onAddToCart({
       postId: post.postId,
       shopId: post.shopId,
@@ -271,23 +473,19 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
           </div>
         </div>
 
-        {/* Variants */}
+        {/* Variants (Zero-Stock Rule: never disabled) */}
         <div>
           <p className="text-xs font-semibold text-[var(--dropp-muted)] mb-2">{t.sheets.selectVariant}</p>
           <div className="flex flex-wrap gap-2">
             {post.variants.map((v) => {
-              const outOfStock = v.stock <= 0;
               const selected = v.id === selectedVariantId;
               return (
                 <button
                   key={v.id}
                   type="button"
-                  disabled={outOfStock}
                   onClick={() => setSelectedVariantId(v.id)}
                   className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors flex items-center gap-2 ${
-                    outOfStock
-                      ? 'border-[var(--dropp-border)] opacity-50 bg-[var(--dropp-surface)] text-[var(--dropp-muted)] line-through cursor-not-allowed'
-                      : selected
+                    selected
                       ? 'border-[var(--dropp-accent)] bg-[var(--dropp-accent)]/15 text-[var(--dropp-text)]'
                       : 'border-[var(--dropp-border)] bg-[var(--dropp-surface)] text-[var(--dropp-text)] hover:border-[var(--dropp-border-strong)]'
                   }`}
@@ -300,11 +498,15 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
                     />
                   )}
                   <span>{v.label}</span>
-                  {outOfStock && <span className="text-[10px]">({t.sheets.outOfStock})</span>}
                 </button>
               );
             })}
           </div>
+          {selectedVariant && (selectedVariant.stock ?? 1) <= 0 && (
+            <p className="mt-1.5 text-[11px] text-[var(--dropp-muted)]">
+              {t.product.preorderAvailable}
+            </p>
+          )}
         </div>
 
         {/* Sample toggle + Quantity stepper */}
@@ -348,15 +550,26 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
         <div className="border-t border-[var(--dropp-border)] pt-4 space-y-3">
           <div className="flex items-center justify-between text-sm">
             <span className="text-[var(--dropp-muted)]">{t.sheets.estimatedTotal}</span>
-            <span className="text-lg font-bold text-[var(--dropp-text)] tabular-nums">
-              {formatFcfa(totalFcfa)}
-            </span>
+            <div className="text-right">
+              <span className="text-lg font-bold text-[var(--dropp-text)] tabular-nums">
+                {formatFcfa(totalFcfa - referralPreviewDiscount)}
+              </span>
+              {referralPreviewDiscount > 0 && (
+                <p className="text-[11px] text-emerald-500 font-semibold tabular-nums">
+                  -5% parrainage (-{formatFcfa(referralPreviewDiscount)})
+                </p>
+              )}
+            </div>
           </div>
+
+          {!canOrder && blockedHint && (
+            <p className="text-xs text-[#FCA5A5] text-center">{blockedHint}</p>
+          )}
 
           <button
             type="button"
             onClick={handleAdd}
-            disabled={!selectedVariant || selectedVariant.stock <= 0}
+            disabled={!canOrder || !selectedVariant}
             className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-40"
           >
             {addedFeedback ? (
@@ -372,20 +585,22 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenCart();
-            }}
-            className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border-strong)] hover:bg-[var(--dropp-surface-alt)] text-[var(--dropp-text)] font-semibold text-xs flex items-center justify-center gap-2 transition-colors"
-          >
-            <ShoppingBag className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
-            <span>
-              {t.sheets.openCartCheckout}
-              {cartCount > 0 ? ` (${cartCount})` : ''}
-            </span>
-          </button>
+          {canOrder && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenCart();
+              }}
+              className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border-strong)] hover:bg-[var(--dropp-surface-alt)] text-[var(--dropp-text)] font-semibold text-xs flex items-center justify-center gap-2 transition-colors"
+            >
+              <ShoppingBag className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
+              <span>
+                {t.sheets.openCartCheckout}
+                {cartCount > 0 ? ` (${cartCount})` : ''}
+              </span>
+            </button>
+          )}
 
           <p className="text-[11px] text-[var(--dropp-muted)] text-center">
             {t.sheets.phase2CheckoutNote}
@@ -461,14 +676,20 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({ t, post, onClose }) => {
 interface StoryPreviewSheetProps {
   t: DroppDictionary;
   shop: ShopProfile;
+  linkedPost?: FeedPost;
+  canReply?: boolean;
   onReplyToShop: (shop: ShopProfile) => void;
+  onOpenLinkedPost?: (post: FeedPost) => void;
   onClose: () => void;
 }
 
 export const StoryPreviewSheet: React.FC<StoryPreviewSheetProps> = ({
   t,
   shop,
+  linkedPost,
+  canReply = true,
   onReplyToShop,
+  onOpenLinkedPost,
   onClose,
 }) => (
   <SheetWrapper title={`${t.sheets.storyTitle} · ${shop.name}`} onClose={onClose} closeLabel={t.actions.close}>
@@ -482,16 +703,42 @@ export const StoryPreviewSheet: React.FC<StoryPreviewSheetProps> = ({
         />
       )}
       <p className="text-sm text-[var(--dropp-text)] leading-relaxed">{shop.storyPreviewText}</p>
-      <button
-        type="button"
-        onClick={() => {
-          onClose();
-          onReplyToShop(shop);
-        }}
-        className="w-full min-h-[44px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold transition-colors"
-      >
-        {t.sheets.storyReplyBtn}
-      </button>
+      {linkedPost && onOpenLinkedPost && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onOpenLinkedPost(linkedPost);
+          }}
+          className="w-full p-2.5 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] flex items-center gap-3 text-left transition-colors"
+        >
+          <img
+            src={linkedPost.posterUrl}
+            alt={linkedPost.title}
+            referrerPolicy="no-referrer"
+            className="w-12 h-14 rounded-lg object-cover shrink-0"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold text-[var(--dropp-text)] line-clamp-1">{linkedPost.title}</div>
+            <div className="text-xs font-bold text-[#FF5A1F] tabular-nums">{formatFcfa(linkedPost.priceFcfa)}</div>
+          </div>
+          <span className="text-xs font-semibold text-[var(--dropp-accent)] shrink-0">
+            {t.market.viewProduct} →
+          </span>
+        </button>
+      )}
+      {canReply && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onReplyToShop(shop);
+          }}
+          className="w-full min-h-[44px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold transition-colors"
+        >
+          {t.sheets.storyReplyBtn}
+        </button>
+      )}
     </div>
   </SheetWrapper>
 );
@@ -513,10 +760,10 @@ export const CreateActionSheet: React.FC<CreateActionSheetProps> = ({
   onOpenRfq,
   onClose,
 }) => {
-  const isApprovedVendor =
-    session?.role === 'admin' ||
-    (session?.role === 'vendor' && session.vendorStatus === 'approved');
-  const isPendingVendor = session?.role === 'vendor' && session.vendorStatus === 'pending';
+  const isApprovedVendor = isApprovedVendorUser(session);
+  const isPendingVendor = isPendingVendorUser(session);
+  const allowRfq = canCreateRfq(session);
+  const allowKyc = canRequestVendorKyc(session);
 
   const title = isPendingVendor
     ? t.sheets.createPendingTitle
@@ -557,16 +804,18 @@ export const CreateActionSheet: React.FC<CreateActionSheetProps> = ({
             >
               {t.sheets.openVendorStudio}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenRfq();
-              }}
-              className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border-strong)] hover:bg-[var(--dropp-surface-alt)] text-[var(--dropp-text)] font-semibold text-sm transition-colors"
-            >
-              {t.sheets.openRfqModal}
-            </button>
+            {allowRfq && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenRfq();
+                }}
+                className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border-strong)] hover:bg-[var(--dropp-surface-alt)] text-[var(--dropp-text)] font-semibold text-sm transition-colors"
+              >
+                {t.sheets.openRfqModal}
+              </button>
+            )}
           </div>
         ) : isPendingVendor ? (
           <div className="space-y-2.5 pt-1">
@@ -580,39 +829,45 @@ export const CreateActionSheet: React.FC<CreateActionSheetProps> = ({
             >
               {t.sheets.openKycModal}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenRfq();
-              }}
-              className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border-strong)] hover:bg-[var(--dropp-surface-alt)] text-[var(--dropp-text)] font-semibold text-sm transition-colors"
-            >
-              {t.sheets.openRfqModal}
-            </button>
+            {allowRfq && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenRfq();
+                }}
+                className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border-strong)] hover:bg-[var(--dropp-surface-alt)] text-[var(--dropp-text)] font-semibold text-sm transition-colors"
+              >
+                {t.sheets.openRfqModal}
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenRfq();
-              }}
-              className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold transition-colors"
-            >
-              {t.sheets.openRfqModal}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenVendorStudio('kyc');
-              }}
-              className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border-strong)] hover:bg-[var(--dropp-surface-alt)] text-[var(--dropp-text)] font-semibold text-sm transition-colors"
-            >
-              {t.profile.becomeVendorBtn}
-            </button>
+            {allowRfq && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenRfq();
+                }}
+                className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold transition-colors"
+              >
+                {t.sheets.openRfqModal}
+              </button>
+            )}
+            {allowKyc && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenVendorStudio('kyc');
+                }}
+                className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border-strong)] hover:bg-[var(--dropp-surface-alt)] text-[var(--dropp-text)] font-semibold text-sm transition-colors"
+              >
+                {t.profile.becomeVendorBtn}
+              </button>
+            )}
           </div>
         )}
       </div>

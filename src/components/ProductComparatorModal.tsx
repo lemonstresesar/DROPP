@@ -3,6 +3,7 @@ import { BadgeCheck, Star, Trash2, X } from 'lucide-react';
 import type { DroppDictionary } from '../i18n/translations';
 import type { FeedPost } from '../types/dropp';
 import { formatFcfa } from '../utils/formatters';
+import { MAX_COMPARATOR_ITEMS } from '../utils/commerce';
 
 interface ProductComparatorModalProps {
   t: DroppDictionary;
@@ -33,7 +34,7 @@ export const ProductComparatorModal: React.FC<ProductComparatorModalProps> = ({
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--dropp-border)]">
           <h2 className="text-base font-bold text-[var(--dropp-text)]">
-            {t.market.compareTitle} ({posts.length}/4)
+            {t.market.compareTitle} ({posts.length}/{MAX_COMPARATOR_ITEMS})
           </h2>
           <button
             type="button"
@@ -49,8 +50,8 @@ export const ProductComparatorModal: React.FC<ProductComparatorModalProps> = ({
           {posts.length < 2 ? (
             <p className="py-12 text-center text-sm text-[var(--dropp-muted)]">{t.market.compareEmpty}</p>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {posts.map((post) => {
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {posts.slice(0, MAX_COMPARATOR_ITEMS).map((post) => {
                 const bestTier = post.tiers[post.tiers.length - 1];
                 return (
                   <div
@@ -76,8 +77,8 @@ export const ProductComparatorModal: React.FC<ProductComparatorModalProps> = ({
                     <div className="p-4 flex-1 flex flex-col justify-between gap-3 text-xs">
                       <div className="space-y-2.5">
                         <h3 className="text-sm font-bold text-[var(--dropp-text)] line-clamp-2">{post.title}</h3>
-                        <div className="flex items-center gap-1 text-[var(--dropp-muted)]">
-                          <span className="truncate">{post.shopName}</span>
+                        <div className="flex flex-wrap items-center gap-1 text-[var(--dropp-muted)]">
+                          <span>{post.shopName}</span>
                           {post.shopCertified && (
                             <BadgeCheck className="w-3.5 h-3.5 text-[var(--dropp-accent)] shrink-0" aria-hidden="true" />
                           )}
@@ -114,6 +115,24 @@ export const ProductComparatorModal: React.FC<ProductComparatorModalProps> = ({
                               {post.rating}/5
                             </dd>
                           </div>
+                          <div className="py-1.5 flex justify-between">
+                            <dt className="text-[var(--dropp-muted)]">Échantillon</dt>
+                            <dd className="text-[var(--dropp-text)] tabular-nums">
+                              {post.samplePriceFcfa ? formatFcfa(post.samplePriceFcfa) : post.hasSample ? 'Disponible' : 'Non'}
+                            </dd>
+                          </div>
+                          {post.promoPercent && (
+                            <div className="py-1.5 flex justify-between">
+                              <dt className="text-[var(--dropp-muted)]">{t.market.promoTag}</dt>
+                              <dd className="font-bold text-[#FF5A1F]">-{post.promoPercent}%</dd>
+                            </div>
+                          )}
+                          {post.isContainerArrival && (
+                            <div className="py-1.5 flex justify-between">
+                              <dt className="text-[var(--dropp-muted)]">Conteneur</dt>
+                              <dd className="text-emerald-500 font-semibold">{post.containerRef || 'PAD/PAK'}</dd>
+                            </div>
+                          )}
                         </dl>
                       </div>
                       <button

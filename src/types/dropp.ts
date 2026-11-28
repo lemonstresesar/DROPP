@@ -14,6 +14,8 @@ export type LanguageCode = 'fr' | 'en';
 
 export type NavTab = 'feed' | 'market' | 'messages' | 'profile';
 
+export type AppRoute = 'feed' | 'market' | 'messages' | 'profile' | 'shop' | 'admin' | 'vendor';
+
 export type FeedSubTab = 'following' | 'foryou';
 
 export type MarketSortOption =
@@ -37,6 +39,13 @@ export type PaymentMethod = 'wallet' | 'mtn_momo' | 'orange_money';
 
 export type EscrowStatus = 'held' | 'released' | 'refunded' | 'disputed';
 
+export type ShippingCarrierId =
+  | 'coursier'
+  | 'finexs'
+  | 'danay'
+  | 'touristique'
+  | 'retrait_depot';
+
 export interface PriceTier {
   minQty: number;
   maxQty: number | null;
@@ -47,7 +56,9 @@ export interface ProductVariant {
   id: string;
   label: string;
   colorHex?: string;
-  stock: number;
+  colorName?: string;
+  size?: string;
+  stock?: number;
   priceDeltaFcfa: number;
 }
 
@@ -58,7 +69,28 @@ export interface ProductReview {
   authorName: string;
   rating: number;
   comment: string;
+  qualityScore?: number;
+  sizingScore?: number;
+  marginScore?: number;
+  speedScore?: number;
+  packagingScore?: number;
+  photoUrls?: string[];
+  isAnonymous?: boolean;
+  isVerifiedPurchase?: boolean;
   createdAt: string;
+  isDemo?: boolean;
+}
+
+export interface ShopWarehouse {
+  name: string;
+  city: string;
+  address: string;
+}
+
+export interface WorkshopStaffMember {
+  name: string;
+  role: 'magasinier' | 'caissier' | 'manager';
+  phone: string;
 }
 
 export interface ShopProfile {
@@ -71,6 +103,9 @@ export interface ShopProfile {
   category: MarketplaceCategory;
   isCertified: boolean;
   isPremium: boolean;
+  premiumPlan?: 'monthly' | 'semiannual' | 'annual';
+  premiumUntil?: string;
+  certTier?: 'standard' | 'or' | 'import_direct' | 'officiel';
   vendorStatus: VendorStatus;
   memberSinceYear?: number;
   rating: number;
@@ -85,7 +120,19 @@ export interface ShopProfile {
   storyPreviewText?: string;
   storyMediaUrl?: string;
   storyExpiresAt?: string;
+  storyLinkedPostId?: string;
   isOnline?: boolean;
+  openingHours?: string;
+  pinnedPostId?: string;
+  warehouses?: ShopWarehouse[];
+  partnerCarriers?: string[];
+  staffMembers?: WorkshopStaffMember[];
+  waybillPinRequired?: boolean;
+  rccmNumber?: string;
+  niuNumber?: string;
+  beacCeilingFcfa?: number;
+  complianceNote?: string;
+  isDemo?: boolean;
 }
 
 export interface FeedPost {
@@ -109,6 +156,10 @@ export interface FeedPost {
   promoPercent?: number;
   moq: number;
   samplePriceFcfa?: number;
+  hasSample?: boolean;
+  isContainerArrival?: boolean;
+  containerRef?: string;
+  arrivalWindow?: string;
   tiers: PriceTier[];
   variants: ProductVariant[];
   specs: Array<{ label: string; value: string }>;
@@ -118,7 +169,11 @@ export interface FeedPost {
   sharesCount: number;
   rating: number;
   status: 'published' | 'pending' | 'rejected';
+  moderationTags?: string[];
+  deletedAt?: string;
+  tombstoneUntil?: string;
   createdAt: string;
+  isDemo?: boolean;
 }
 
 export interface PostComment {
@@ -126,9 +181,42 @@ export interface PostComment {
   postId: string;
   authorId: string;
   authorName: string;
+  authorRole?: 'client' | 'vendor' | 'admin';
+  parentId?: string;
+  isVerifiedPurchase?: boolean;
+  likesCount?: number;
+  likedByUserIds?: string[];
+  mentions?: string[];
   text: string;
   createdAt: string;
   deliveryStatus?: 'pending' | 'sent' | 'failed';
+  isDemo?: boolean;
+}
+
+export interface DirectoryEntry {
+  uid: string;
+  handle: string;
+  displayName: string;
+  kind: 'shop' | 'user';
+  isCertified: boolean;
+  shopId?: string;
+}
+
+export interface DeliveryHub {
+  id: string;
+  label: string;
+  city: 'Douala' | 'Yaoundé' | 'Bafoussam';
+  neighborhood: string;
+  details: string;
+  isDefault: boolean;
+}
+
+export interface SavedMoMoAccount {
+  id: string;
+  provider: 'mtn_momo' | 'orange_money';
+  phone: string;
+  holderName: string;
+  verified?: boolean;
 }
 
 export interface UserSession {
@@ -148,7 +236,31 @@ export interface UserSession {
   hasCompletedFirstOrder?: boolean;
   referralCode: string;
   avatarUrl?: string;
+  bio?: string;
+  hasEscrowPin?: boolean;
+  deliveryHubs?: DeliveryHub[];
+  savedMoMoAccounts?: SavedMoMoAccount[];
   emailVerified: boolean;
+  disabled?: boolean;
+}
+
+export interface AdminUserRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  vendorStatus: VendorStatus;
+  isCertified: boolean;
+  disabled: boolean;
+  emailVerified: boolean;
+  city: string;
+  neighborhood: string;
+  shopId?: string;
+  walletBalanceFcfa: number;
+  pendingEscrowFcfa: number;
+  beacCeilingFcfa?: number;
+  auditNote?: string;
+  createdAt?: string;
 }
 
 export interface QueuedAction {
@@ -174,6 +286,10 @@ export interface LocalCartPreviewItem {
   isSample?: boolean;
   unitPriceFcfa: number;
   posterUrl: string;
+  weightKg?: number;
+  acceptedOfferId?: string;
+  conversationId?: string;
+  rfqId?: string;
 }
 
 export interface VendorCartGroup {
@@ -183,6 +299,7 @@ export interface VendorCartGroup {
   items: LocalCartPreviewItem[];
   subtotalFcfa: number;
   shippingFeeFcfa: number;
+  carrierId?: ShippingCarrierId;
   totalFcfa: number;
 }
 
@@ -193,16 +310,27 @@ export interface OrderRecord {
   buyerName: string;
   shopId: string;
   shopName: string;
+  vendorOwnerId?: string;
   items: LocalCartPreviewItem[];
   subtotalFcfa: number;
   shippingFeeFcfa: number;
+  referralDiscountFcfa?: number;
   totalFcfa: number;
+  commissionRatePercent?: number;
+  commissionFcfa?: number;
+  netVendorFcfa?: number;
   paymentMethod: PaymentMethod;
+  isSimulatedPayment?: boolean;
+  paymentProviderRef?: string;
   escrowStatus: EscrowStatus;
   status: OrderStatus;
   deliveryCity: string;
   deliveryNeighborhood: string;
   deliveryPhone: string;
+  carrierName?: string;
+  sealCode?: string;
+  departureWeightKg?: number;
+  arrivalWeightKg?: number;
   createdAt: string;
   deliveredAt?: string;
   rated?: boolean;
@@ -218,6 +346,55 @@ export interface WalletTransaction {
   methodLabel: string;
   referenceId?: string;
   status: 'completed' | 'failed';
+  isSimulated?: boolean;
+  createdAt: string;
+}
+
+export interface WithdrawalRequestRecord {
+  requestId: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  amountFcfa: number;
+  feeFcfa?: number;
+  netFcfa?: number;
+  method: 'mtn_momo' | 'orange_money';
+  phone: string;
+  status: 'pending' | 'approved' | 'rejected';
+  note?: string;
+  createdAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+}
+
+export interface PlatformAnnouncement {
+  title: string;
+  message: string;
+  active: boolean;
+  updatedAt?: string;
+}
+
+export interface PlatformSettings {
+  commissionPercent: number;
+  premiumCommissionPercent?: number;
+  officialCommissionPercent?: number;
+  autoEscrowHours?: number;
+  kycCeilingStandardFcfa?: number;
+  kycCeilingVerifiedFcfa?: number;
+  enabledCategories: MarketplaceCategory[];
+  announcement?: PlatformAnnouncement | null;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface AuditLogEntry {
+  logId: string;
+  actorId: string;
+  actorName: string;
+  action: string;
+  targetType: 'user' | 'shop' | 'kyc' | 'post' | 'dispute' | 'withdrawal' | 'settings' | 'container';
+  targetId: string;
+  details: string;
   createdAt: string;
 }
 
@@ -231,6 +408,9 @@ export interface DealOfferCard {
   unitPriceFcfa: number;
   shippingFeeFcfa: number;
   note: string;
+  proformaRef?: string;
+  expiresAt?: string;
+  isCounterOffer?: boolean;
   status: 'pending' | 'accepted' | 'declined';
 }
 
@@ -239,11 +419,12 @@ export interface ChatMessage {
   conversationId: string;
   senderId: string;
   senderName: string;
-  kind: 'text' | 'image' | 'video' | 'file' | 'location' | 'offer';
+  kind: 'text' | 'image' | 'video' | 'file' | 'location' | 'offer' | 'audio';
   text: string;
   mediaUrl?: string;
   fileName?: string;
   locationLabel?: string;
+  audioDurationSec?: number;
   offer?: DealOfferCard;
   createdAt: string;
 }
@@ -254,6 +435,7 @@ export interface Conversation {
   buyerName: string;
   shopId: string;
   shopName: string;
+  vendorOwnerId?: string;
   shopAvatarUrl: string;
   shopCertified: boolean;
   shopOnline: boolean;
@@ -268,6 +450,7 @@ export interface RfqOffer {
   rfqId: string;
   shopId: string;
   shopName: string;
+  vendorOwnerId?: string;
   shopCertified: boolean;
   unitPriceFcfa: number;
   deliveryDays: number;
@@ -288,6 +471,9 @@ export interface RfqRequest {
   deadlineDays: number;
   city: string;
   photoUrl?: string;
+  photoUrls?: string[];
+  isMixedLot?: boolean;
+  supplySource?: 'local_48h' | 'import_container';
   status: 'open' | 'awarded' | 'closed';
   offers: RfqOffer[];
   createdAt: string;
@@ -305,6 +491,13 @@ export interface VendorKycApplication {
   cniFrontUrl: string;
   cniBackUrl: string;
   selfieUrl: string;
+  rccmNumber?: string;
+  niuNumber?: string;
+  rccmUrl?: string;
+  niuUrl?: string;
+  requestedTier?: 'standard' | 'or' | 'import_direct' | 'officiel';
+  auditStatus?: 'none' | 'field_audit_scheduled' | 'field_audit_passed';
+  beacCeilingFcfa?: number;
   status: 'pending' | 'approved' | 'rejected';
   rejectionReason?: string;
   submittedAt: string;
@@ -317,10 +510,48 @@ export interface DisputeRecord {
   buyerName: string;
   shopId: string;
   shopName: string;
+  vendorOwnerId?: string;
+  category?: 'damaged' | 'missing_qty' | 'counterfeit' | 'not_delivered' | 'other';
   reason: string;
+  evidenceUrls?: string[];
+  desiredResolution?: 'full_refund' | 'partial_refund' | 'replacement';
   amountHeldFcfa: number;
-  status: 'open' | 'resolved_buyer' | 'resolved_vendor';
+  buyerRefundFcfa?: number;
+  vendorReleaseFcfa?: number;
+  splitBuyerPercent?: number;
+  status: 'open' | 'resolved_buyer' | 'resolved_vendor' | 'resolved_partial';
   resolutionNote?: string;
+  createdAt: string;
+}
+
+export interface VendorPromo {
+  promoId: string;
+  shopId: string;
+  ownerId: string;
+  title: string;
+  discountType: 'percent' | 'fixed' | 'free_carton';
+  discountValue: number;
+  targetScope: 'all' | 'selected';
+  targetPostIds?: string[];
+  expiresAt: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface ContainerArrival {
+  arrivalId: string;
+  containerCode: string;
+  port: 'Port de Douala (PAD)' | 'Port de Kribi (PAK)';
+  vesselName: string;
+  blNumber: string;
+  guceRef?: string;
+  shopId: string;
+  shopName: string;
+  category: MarketplaceCategory;
+  etaDate: string;
+  demurrageRisk: 'low' | 'medium' | 'high';
+  status: 'en_mer' | 'dechargement' | 'dedouane' | 'entrepot';
+  linkedPostIds?: string[];
   createdAt: string;
 }
 
@@ -333,9 +564,12 @@ export interface NotificationPrefs {
 
 export interface AppNotification {
   notifId: string;
+  userId?: string;
   category: keyof NotificationPrefs;
   title: string;
   body: string;
+  linkRoute?: AppRoute;
+  targetId?: string;
   read: boolean;
   createdAt: string;
 }

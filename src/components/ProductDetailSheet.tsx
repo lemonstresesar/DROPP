@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   BadgeCheck,
   Check,
@@ -7,6 +7,7 @@ import {
   Play,
   Plus,
   ShieldCheck,
+  Ship,
   ShoppingBag,
   Star,
   Store,
@@ -18,12 +19,15 @@ import type {
   LocalCartPreviewItem,
   ProductReview,
   ShopProfile,
+  UserSession,
 } from '../types/dropp';
 import { formatFcfa, getUnitPriceForQty } from '../utils/formatters';
 import { buildCloudinaryMediaUrl } from '../utils/cloudinary';
+import { canBuy, canLikeAndComment, canSendMessage } from '../utils/permissions';
 
 interface ProductDetailSheetProps {
   t: DroppDictionary;
+  session: UserSession | null;
   post: FeedPost;
   shop: ShopProfile | undefined;
   reviews: ProductReview[];
@@ -32,7 +36,19 @@ interface ProductDetailSheetProps {
   onRequireAuth: () => void;
   onAddToCart: (item: LocalCartPreviewItem) => void;
   onBuyNow: (item: LocalCartPreviewItem) => void;
-  onAddReview: (postId: string, rating: number, comment: string) => void;
+  onAddReview: (
+    postId: string,
+    rating: number,
+    comment: string,
+    extra?: {
+      qualityScore?: number;
+      sizingScore?: number;
+      marginScore?: number;
+      speedScore?: number;
+      packagingScore?: number;
+      isAnonymous?: boolean;
+    }
+  ) => void;
   onNegotiate: (shop: ShopProfile, post: FeedPost) => void;
   onOpenShop: (shopId: string) => void;
   onWatchVideo: (postId: string) => void;
@@ -41,6 +57,7 @@ interface ProductDetailSheetProps {
 
 export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
   t,
+  session,
   post,
   shop,
   reviews,
@@ -55,17 +72,26 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
   onWatchVideo,
   onClose,
 }) => {
+  const allowBuy = !session || canBuy(session);
+  const allowMessage = !session || canSendMessage(session);
+  const allowReview = !session || canLikeAndComment(session);
   const gallery = post.galleryUrls && post.galleryUrls.length > 0 ? post.galleryUrls : [post.posterUrl];
   const [activeImgIdx, setActiveImgIdx] = useState(0);
-  const firstInStock = post.variants.find((v) => v.stock > 0) || post.variants[0];
-  const [selectedVariantId, setSelectedVariantId] = useState(firstInStock?.id || '');
+  const defaultVariant = post.variants[0];
+  const [selectedVariantId, setSelectedVariantId] = useState(defaultVariant?.id || '');
   const [isSample, setIsSample] = useState(false);
   const [qty, setQty] = useState(post.moq);
   const [addedFeedback, setAddedFeedback] = useState(false);
   const [reviewText, setReviewText] = useState('');
   const [reviewRating, setReviewRating] = useState(5);
+  const [qualityScore, setQualityScore] = useState(5);
+  const [sizingScore, setSizingScore] = useState(5);
+  const [marginScore, setMarginScore] = useState(5);
+  const [speedScore, setSpeedScore] = useState(5);
+  const [packagingScore, setPackagingScore] = useState(5);
+  const [reviewAnonymous, setReviewAnonymous] = useState(false);
 
-  const selectedVariant = post.variants.find((v) => v.id === selectedVariantId) || firstInStock;
+  const selectedVariant = post.variants.find((v) => v.id === selectedVariantId) || defaultVariant;
   const effectiveQty = isSample ? 1 : qty;
   const unitPrice = isSample
     ? (post.samplePriceFcfa ?? post.priceFcfa) + (selectedVariant?.priceDeltaFcfa || 0)
@@ -76,8 +102,23 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
         selectedVariant?.priceDeltaFcfa || 0
       );
 
+  const criteriaAverages = useMemo(() => {
+    if (reviews.length === 0) return null;
+    const avg = (getter: (r: ProductReview) => number | undefined) => {
+      const vals = reviews.map((r) => getter(r) ?? r.rating);
+      return Number((vals.reduce((s, n) => s + n, 0) / vals.length).toFixed(1));
+    };
+    return [
+      { label: t.product.criteriaQuality, score: avg((r) => r.qualityScore) },
+      { label: t.product.criteriaSizing, score: avg((r) => r.sizingScore) },
+      { label: t.product.criteriaMargin, score: avg((r) => r.marginScore) },
+      { label: t.product.criteriaSpeed, score: avg((r) => r.speedScore) },
+      { label: t.product.criteriaPackaging, score: avg((r) => r.packagingScore) },
+    ];
+  }, [reviews, t.product]);
+
   const buildCartItem = (): LocalCartPreviewItem | null => {
-    if (!selectedVariant || selectedVariant.stock <= 0) return null;
+    if (!selectedVariant) return null;
     return {
       postId: post.postId,
       shopId: post.shopId,
@@ -114,8 +155,16 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
       onRequireAuth();
       return;
     }
+    if (!allowReview) return;
     if (!reviewText.trim()) return;
-    onAddReview(post.postId, reviewRating, reviewText);
+    onAddReview(post.postId, reviewRating, reviewText, {
+      qualityScore,
+      sizingScore,
+      marginScore,
+      speedScore,
+      packagingScore,
+      isAnonymous: reviewAnonymous,
+    });
     setReviewText('');
   };
 
@@ -135,8 +184,9 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
           <div className="min-w-0">
             <span className="text-xs text-[var(--dropp-muted)]">
               {post.category} · {post.city} · {post.neighborhood}
+              {post.isDemo ? ` · ${t.product.demoBadge}` : ''}
             </span>
-            <h2 className="text-base font-bold text-[var(--dropp-text)] truncate">{post.title}</h2>
+            <h2 className="text-base font-bold text-[var(--dropp-text)]">{post.title}</h2>
           </div>
           <button
             type="button"
@@ -210,8 +260,8 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                       className="w-12 h-12 rounded-full object-cover border border-[var(--dropp-border-strong)]"
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-sm font-bold text-[var(--dropp-text)] truncate">{shop.name}</span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-bold text-[var(--dropp-text)]">{shop.name}</span>
                         {shop.isCertified && (
                           <BadgeCheck className="w-4 h-4 text-[var(--dropp-accent)] shrink-0" aria-hidden="true" />
                         )}
@@ -249,17 +299,19 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                       <Store className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>{t.product.viewShopBtn}</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onNegotiate(shop, post);
-                      }}
-                      className="min-h-[44px] px-3 rounded-xl border border-[var(--dropp-accent)]/70 text-[var(--dropp-accent)] hover:bg-[var(--dropp-accent)]/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{t.product.negotiateBtn}</span>
-                    </button>
+                    {allowMessage && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onNegotiate(shop, post);
+                        }}
+                        className="min-h-[44px] px-3 rounded-xl border border-[var(--dropp-accent)]/70 text-[var(--dropp-accent)] hover:bg-[var(--dropp-accent)]/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{t.product.negotiateBtn}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -268,14 +320,28 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
             {/* Right Purchase Module + Specs + Reviews */}
             <div className="lg:col-span-7 space-y-5">
               <div>
-                <div className="flex items-baseline gap-3">
+                <div className="flex flex-wrap items-baseline gap-3">
                   <span className="text-2xl font-bold text-[var(--dropp-accent)] tabular-nums">
                     {formatFcfa(unitPrice)}
                   </span>
+                  {post.promoPercent && (
+                    <span className="px-2 py-0.5 rounded bg-[#FF5A1F]/15 text-[#FF5A1F] text-xs font-bold">
+                      -{post.promoPercent}%
+                    </span>
+                  )}
                   <span className="text-xs text-[var(--dropp-muted)]">
                     / {t.sheets.pcsUnit} · {t.feed.moqLabel} {post.moq} {t.sheets.pcsUnit}
                   </span>
                 </div>
+                {post.isContainerArrival && (
+                  <div className="mt-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-600 dark:text-emerald-300 inline-flex items-center gap-2">
+                    <Ship className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      Arrivage conteneur {post.containerRef || 'PAD/PAK'}
+                      {post.arrivalWindow ? ` · ${post.arrivalWindow}` : ''}
+                    </span>
+                  </div>
+                )}
                 <p className="mt-2 text-sm text-[var(--dropp-muted)] leading-relaxed">{post.description}</p>
               </div>
 
@@ -317,25 +383,21 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                 </div>
               </div>
 
-              {/* Variants */}
+              {/* Variants (Zero-Stock Rule: never disabled) */}
               <div>
                 <h3 className="text-xs font-semibold text-[var(--dropp-muted)] mb-2">
                   {t.sheets.selectVariant}
                 </h3>
                 <div className="flex flex-wrap gap-2">
                   {post.variants.map((v) => {
-                    const outOfStock = v.stock <= 0;
                     const selected = v.id === selectedVariantId;
                     return (
                       <button
                         key={v.id}
                         type="button"
-                        disabled={outOfStock}
                         onClick={() => setSelectedVariantId(v.id)}
                         className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors flex items-center gap-2 ${
-                          outOfStock
-                            ? 'border-[var(--dropp-border)] opacity-50 bg-[var(--dropp-surface)] text-[var(--dropp-muted)] line-through cursor-not-allowed'
-                            : selected
+                          selected
                             ? 'border-[var(--dropp-accent)] bg-[var(--dropp-accent)]/15 text-[var(--dropp-text)]'
                             : 'border-[var(--dropp-border)] bg-[var(--dropp-surface)] text-[var(--dropp-text)] hover:border-[var(--dropp-border-strong)]'
                         }`}
@@ -348,18 +410,20 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                           />
                         )}
                         <span>{v.label}</span>
-                        {v.priceDeltaFcfa !== 0 && !outOfStock && (
+                        {v.priceDeltaFcfa !== 0 && (
                           <span className="text-[11px] text-[var(--dropp-muted)] tabular-nums">
                             {v.priceDeltaFcfa > 0 ? `+${formatFcfa(v.priceDeltaFcfa)}` : formatFcfa(v.priceDeltaFcfa)}
                           </span>
-                        )}
-                        {outOfStock && (
-                          <span className="text-[10px]">({t.sheets.outOfStock})</span>
                         )}
                       </button>
                     );
                   })}
                 </div>
+                {selectedVariant && (selectedVariant.stock ?? 1) <= 0 && (
+                  <p className="mt-1.5 text-[11px] text-[var(--dropp-muted)]">
+                    {t.product.preorderAvailable}
+                  </p>
+                )}
               </div>
 
               {/* Sample + Quantity */}
@@ -400,46 +464,48 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
               </div>
 
               {/* Action Buttons */}
-              <div className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-3">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-[var(--dropp-muted)]">{t.sheets.estimatedTotal}</span>
-                  <span className="text-xl font-bold text-[var(--dropp-text)] tabular-nums">
-                    {formatFcfa(unitPrice * effectiveQty)}
-                  </span>
+              {allowBuy && (
+                <div className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-3">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-[var(--dropp-muted)]">{t.sheets.estimatedTotal}</span>
+                    <span className="text-xl font-bold text-[var(--dropp-text)] tabular-nums">
+                      {formatFcfa(unitPrice * effectiveQty)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleAdd}
+                      disabled={!selectedVariant}
+                      className="min-h-[48px] rounded-xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] text-[var(--dropp-text)] font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-40"
+                    >
+                      {addedFeedback ? (
+                        <>
+                          <Check className="w-4 h-4 text-[#FF5A1F]" aria-hidden="true" />
+                          <span>{t.sheets.addedToCart}</span>
+                        </>
+                      ) : (
+                        <>
+                          <ShoppingBag className="w-4 h-4" aria-hidden="true" />
+                          <span>{t.sheets.addToCartPreview}</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBuy}
+                      disabled={!selectedVariant}
+                      className="min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-40"
+                    >
+                      <span>{t.product.buyNowBtn}</span>
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#FF5A1F] font-medium">
+                    <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{t.product.escrowBadge}</span>
+                  </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleAdd}
-                    disabled={!selectedVariant || selectedVariant.stock <= 0}
-                    className="min-h-[48px] rounded-xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] text-[var(--dropp-text)] font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-40"
-                  >
-                    {addedFeedback ? (
-                      <>
-                        <Check className="w-4 h-4 text-[#FF5A1F]" aria-hidden="true" />
-                        <span>{t.sheets.addedToCart}</span>
-                      </>
-                    ) : (
-                      <>
-                        <ShoppingBag className="w-4 h-4" aria-hidden="true" />
-                        <span>{t.sheets.addToCartPreview}</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleBuy}
-                    disabled={!selectedVariant || selectedVariant.stock <= 0}
-                    className="min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-40"
-                  >
-                    <span>{t.product.buyNowBtn}</span>
-                  </button>
-                </div>
-                <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#FF5A1F] font-medium">
-                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{t.product.escrowBadge}</span>
-                </div>
-              </div>
+              )}
 
               {/* Technical Specs */}
               {post.specs.length > 0 && (
@@ -468,49 +534,123 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                   </span>
                 </div>
 
-                {reviews.length === 0 ? (
-                  <p className="text-xs text-[var(--dropp-muted)]">{t.product.noReviews}</p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {reviews.map((rev) => (
-                      <div key={rev.reviewId} className="p-3 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-1">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-[var(--dropp-text)]">{rev.authorName}</span>
-                          <span className="text-[#9A5B00] dark:text-[#F5A524] tabular-nums font-medium">{rev.rating}/5</span>
-                        </div>
-                        <p className="text-xs text-[var(--dropp-muted)]">{rev.comment}</p>
+                {criteriaAverages && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {criteriaAverages.map((c) => (
+                      <div
+                        key={c.label}
+                        className="px-2.5 py-2 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex items-center justify-between text-[11px]"
+                      >
+                        <span className="text-[var(--dropp-muted)] truncate">{c.label}</span>
+                        <span className="font-bold text-[var(--dropp-text)] tabular-nums">{c.score}/5</span>
                       </div>
                     ))}
                   </div>
                 )}
 
-                <form onSubmit={handleReviewSubmit} className="flex items-center gap-2 pt-1">
-                  <select
-                    aria-label={t.profile.shopStatsRating}
-                    value={reviewRating}
-                    onChange={(e) => setReviewRating(Number(e.target.value))}
-                    className="min-h-[44px] px-2.5 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
-                  >
-                    {[5, 4, 3, 2, 1].map((n) => (
-                      <option key={n} value={n}>
-                        {n}/5
-                      </option>
+                {reviews.length === 0 ? (
+                  <p className="text-xs text-[var(--dropp-muted)]">{t.product.noReviews}</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {reviews.map((rev) => (
+                      <div key={rev.reviewId} className="p-3 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-1.5">
+                        <div className="flex items-center justify-between text-xs gap-2">
+                          <span className="font-semibold text-[var(--dropp-text)] inline-flex items-center gap-1.5 flex-wrap">
+                            <span>{rev.authorName}</span>
+                            {rev.isVerifiedPurchase && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 text-[10px] font-semibold">
+                                {t.product.verifiedPurchase}
+                              </span>
+                            )}
+                            {rev.isDemo && (
+                              <span className="text-[10px] font-normal text-[var(--dropp-muted)]">
+                                ({t.product.demoBadge})
+                              </span>
+                            )}
+                          </span>
+                          <span className="text-[#9A5B00] dark:text-[#F5A524] tabular-nums font-medium">{rev.rating}/5</span>
+                        </div>
+                        <p className="text-xs text-[var(--dropp-muted)]">{rev.comment}</p>
+                        {rev.photoUrls && rev.photoUrls.length > 0 && (
+                          <div className="flex gap-2 overflow-x-auto pt-1">
+                            {rev.photoUrls.map((url, idx) => (
+                              <img
+                                key={idx}
+                                src={url}
+                                alt={`Avis ${idx + 1}`}
+                                referrerPolicy="no-referrer"
+                                className="w-14 h-14 rounded-lg object-cover border border-[var(--dropp-border)]"
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     ))}
-                  </select>
-                  <input
-                    type="text"
-                    value={reviewText}
-                    onChange={(e) => setReviewText(e.target.value)}
-                    placeholder={t.product.addReviewPlaceholder}
-                    className="flex-1 min-h-[44px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)] placeholder:text-[var(--dropp-muted)] focus:outline-none focus:border-[var(--dropp-accent)]"
-                  />
-                  <button
-                    type="submit"
-                    className="min-h-[44px] px-3.5 rounded-xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] hover:border-[var(--dropp-border-strong)] text-xs font-semibold text-[var(--dropp-text)] shrink-0"
-                  >
-                    {t.product.submitReview}
-                  </button>
-                </form>
+                  </div>
+                )}
+
+                {allowReview && (
+                  <form onSubmit={handleReviewSubmit} className="space-y-2.5 pt-1 p-3 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)]">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+                      {[
+                        { label: t.product.criteriaQuality, val: qualityScore, set: setQualityScore },
+                        { label: t.product.criteriaSizing, val: sizingScore, set: setSizingScore },
+                        { label: t.product.criteriaMargin, val: marginScore, set: setMarginScore },
+                        { label: t.product.criteriaSpeed, val: speedScore, set: setSpeedScore },
+                        { label: t.product.criteriaPackaging, val: packagingScore, set: setPackagingScore },
+                      ].map((crit) => (
+                        <label key={crit.label} className="flex items-center justify-between gap-1 text-[var(--dropp-muted)]">
+                          <span className="truncate">{crit.label}</span>
+                          <select
+                            value={crit.val}
+                            onChange={(e) => crit.set(Number(e.target.value))}
+                            className="px-1.5 py-1 rounded bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-[var(--dropp-text)]"
+                          >
+                            {[5, 4, 3, 2, 1].map((n) => (
+                              <option key={n} value={n}>{n}</option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-[11px] text-[var(--dropp-muted)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={reviewAnonymous}
+                        onChange={(e) => setReviewAnonymous(e.target.checked)}
+                        className="w-3.5 h-3.5 accent-[#FF5A1F]"
+                      />
+                      <span>Publier en anonyme (Commerçant vérifié)</span>
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <select
+                        aria-label={t.profile.shopStatsRating}
+                        value={reviewRating}
+                        onChange={(e) => setReviewRating(Number(e.target.value))}
+                        className="min-h-[44px] px-2.5 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+                      >
+                        {[5, 4, 3, 2, 1].map((n) => (
+                          <option key={n} value={n}>
+                            {n}/5
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={reviewText}
+                        onChange={(e) => setReviewText(e.target.value)}
+                        placeholder={t.product.addReviewPlaceholder}
+                        className="flex-1 min-h-[44px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)] placeholder:text-[var(--dropp-muted)] focus:outline-none focus:border-[var(--dropp-accent)]"
+                      />
+                      <button
+                        type="submit"
+                        className="min-h-[44px] px-3.5 rounded-xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] hover:border-[var(--dropp-border-strong)] text-xs font-semibold text-[var(--dropp-text)] shrink-0"
+                      >
+                        {t.product.submitReview}
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
             </div>
           </div>

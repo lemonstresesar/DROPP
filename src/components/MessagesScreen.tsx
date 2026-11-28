@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   BadgeCheck,
   Check,
   FileText,
   Image as ImageIcon,
   MapPin,
+  Mic,
   Paperclip,
   Send,
+  Square,
   Tag,
   Video,
   X,
@@ -20,7 +23,8 @@ import type {
   UserSession,
 } from '../types/dropp';
 import { formatFcfa } from '../utils/formatters';
-import { uploadSignedMedia } from '../utils/cloudinary';
+import { uploadSignedMediaWithProgress } from '../utils/cloudinary';
+import { canBuy, canCreateRfq, canRespondToRfq, canSendMessage } from '../utils/permissions';
 
 interface MessagesScreenProps {
   t: DroppDictionary;
@@ -35,8 +39,12 @@ interface MessagesScreenProps {
       kind: ChatMessage['kind'];
       text: string;
       mediaUrl?: string;
+      audioDurationSec?: number;
       fileName?: string;
       locationLabel?: string;
+      proformaRef?: string;
+      offerExpiresAt?: string;
+      isCounterOffer?: boolean;
       offer?: DealOfferCard;
     }
   ) => void;
@@ -64,6 +72,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
   onOpenAuth,
 }) => {
   const [subTab, setSubTab] = useState<'chats' | 'rfqs'>('chats');
+  const [mobileShowingThread, setMobileShowingThread] = useState(Boolean(activeConversationId));
   const [draft, setDraft] = useState('');
   const [showOfferForm, setShowOfferForm] = useState(false);
   const [offerTitle, setOfferTitle] = useState('Lot Mixte Personnalisé');
@@ -71,9 +80,49 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
   const [offerPrice, setOfferPrice] = useState('11500');
   const [offerShipping, setOfferShipping] = useState('2000');
   const [offerNote, setOfferNote] = useState('Expédition sous 24 h avec facture');
+  const [offerProformaRef, setOfferProformaRef] = useState('');
+  const [offerValidHours, setOfferValidHours] = useState('48');
+  const [offerCounter, setOfferCounter] = useState(false);
+
+  const [attachError, setAttachError] = useState('');
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingTimerRef = useRef<number | null>(null);
+  const recordingStartRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (activeConversationId) {
+      setMobileShowingThread(true);
+    }
+  }, [activeConversationId]);
+
+  useEffect(() => {
+    return () => {
+      if (recordingTimerRef.current) window.clearInterval(recordingTimerRef.current);
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
+      }
+      uploadAbortRef.current?.abort();
+    };
+  }, []);
+
+  const allowChatWrite = canSendMessage(session);
+  const allowCreateOffer = session ? (session.role === 'admin' || session.role === 'vendor') : false;
+  const allowRfqCreate = canCreateRfq(session);
+  const allowBuyerOrder = canBuy(session);
 
   const selectedId = activeConversationId || conversations[0]?.conversationId || null;
   const activeConv = conversations.find((c) => c.conversationId === selectedId) || null;
+
+  // If viewer is vendor, show buyer name instead of shop name in header
+  const isUserVendor = session?.role === 'vendor' || session?.shopId;
+  const displayPartnerName = isUserVendor
+    ? (activeConv?.buyerName || 'Acheteur')
+    : (activeConv?.shopName || 'Grossiste');
 
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,7 +130,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
       onOpenAuth();
       return;
     }
-    if (!activeConv || !draft.trim()) return;
+    if (!allowChatWrite || !activeConv || !draft.trim()) return;
     onSendMessage(activeConv.conversationId, {
       kind: 'text',
       text: draft.trim(),
@@ -94,16 +143,32 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
       onOpenAuth();
       return;
     }
-    if (!activeConv) return;
+    if (!allowChatWrite || !activeConv) return;
     const input = document.createElement('input');
     input.type = 'file';
     input.accept =
       kind === 'image' ? 'image/*' : kind === 'video' ? 'video/*' : '.pdf,.doc,.docx,.xlsx';
     input.onchange = async () => {
+      setAttachError('');
       const file = input.files?.[0];
       if (!file) return;
       const resourceType = kind === 'image' ? 'image' : kind === 'video' ? 'video' : 'raw';
-      const uploaded = await uploadSignedMedia(file, resourceType);
+      const controller = new AbortController();
+      uploadAbortRef.current = controller;
+      setUploadProgress(0);
+      const uploaded = await uploadSignedMediaWithProgress(
+        file,
+        resourceType,
+        'chat',
+        (info) => setUploadProgress(info.percent),
+        controller.signal
+      );
+      setUploadProgress(null);
+      uploadAbortRef.current = null;
+      if (!uploaded.ok) {
+        setAttachError(uploaded.error);
+        return;
+      }
       onSendMessage(activeConv.conversationId, {
         kind,
         text: file.name,
@@ -114,12 +179,87 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
     input.click();
   };
 
+  const toggleVoiceRecording = async () => {
+    if (!session) {
+      onOpenAuth();
+      return;
+    }
+    if (!allowChatWrite || !activeConv) return;
+
+    if (isRecording && recorderRef.current) {
+      recorderRef.current.stop();
+      setIsRecording(false);
+      if (recordingTimerRef.current) {
+        window.clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+      }
+      return;
+    }
+
+    setAttachError('');
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setAttachError('Enregistrement audio non pris en charge sur ce navigateur.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chunks: BlobPart[] = [];
+      const recorder = new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      recordingStartRef.current = Date.now();
+      setRecordingSec(0);
+      setIsRecording(true);
+      recordingTimerRef.current = window.setInterval(() => {
+        setRecordingSec(Math.round((Date.now() - recordingStartRef.current) / 1000));
+      }, 400);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        const duration = Math.max(1, Math.round((Date.now() - recordingStartRef.current) / 1000));
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        const audioFile = new File([blob], `note-vocale-${Date.now()}.webm`, {
+          type: blob.type || 'audio/webm',
+        });
+        const controller = new AbortController();
+        uploadAbortRef.current = controller;
+        setUploadProgress(0);
+        const uploaded = await uploadSignedMediaWithProgress(
+          audioFile,
+          'video',
+          'chat',
+          (info) => setUploadProgress(info.percent),
+          controller.signal
+        );
+        setUploadProgress(null);
+        uploadAbortRef.current = null;
+        if (!uploaded.ok) {
+          setAttachError(uploaded.error);
+          return;
+        }
+        onSendMessage(activeConv.conversationId, {
+          kind: 'audio',
+          text: `Note vocale (${duration}s)`,
+          mediaUrl: uploaded.url,
+          fileName: audioFile.name,
+          audioDurationSec: duration,
+        });
+      };
+      recorder.start();
+    } catch {
+      setIsRecording(false);
+      setAttachError('Accès au microphone refusé ou indisponible.');
+    }
+  };
+
   const handleShareLocation = () => {
     if (!session) {
       onOpenAuth();
       return;
     }
-    if (!activeConv) return;
+    if (!allowChatWrite || !activeConv) return;
     onSendMessage(activeConv.conversationId, {
       kind: 'location',
       text: `Position partagée : ${session.city} · ${session.neighborhood}`,
@@ -129,13 +269,19 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
 
   const handleSendOfferCard = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!session || !activeConv) return;
+    if (!session || !allowCreateOffer || !activeConv) return;
     const qty = Math.max(1, Number(offerQty) || 1);
     const unitPrice = Math.max(100, Number(offerPrice) || 1000);
     const shipping = Math.max(0, Number(offerShipping) || 0);
+    const validHours = Math.max(1, Number(offerValidHours) || 48);
+    const expiresAt = new Date(Date.now() + validHours * 60 * 60 * 1000).toISOString();
+    const proformaRef = offerProformaRef.trim() || `PF-${Date.now().toString().slice(-5)}`;
     onSendMessage(activeConv.conversationId, {
       kind: 'offer',
       text: `${offerTitle} — ${qty} × ${formatFcfa(unitPrice)}`,
+      proformaRef,
+      offerExpiresAt: expiresAt,
+      isCounterOffer: offerCounter,
       offer: {
         offerId: `OFF-${Date.now().toString().slice(-5)}`,
         productTitle: offerTitle.trim(),
@@ -145,6 +291,9 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
         unitPriceFcfa: unitPrice,
         shippingFeeFcfa: shipping,
         note: offerNote.trim(),
+        proformaRef,
+        expiresAt,
+        isCounterOffer: offerCounter,
         status: 'pending',
       },
     });
@@ -202,13 +351,15 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
         <div className="flex-1 overflow-y-auto p-5 max-w-3xl w-full mx-auto space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-[var(--dropp-text)]">{t.rfq.title}</h2>
-            <button
-              type="button"
-              onClick={onOpenRfqModal}
-              className="min-h-[40px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
-            >
-              {t.rfq.createBtn}
-            </button>
+            {allowRfqCreate && (
+              <button
+                type="button"
+                onClick={onOpenRfqModal}
+                className="min-h-[40px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+              >
+                {t.rfq.createBtn}
+              </button>
+            )}
           </div>
           {rfqs.map((r) => (
             <div
@@ -219,7 +370,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                 <div className="text-xs text-[var(--dropp-muted)]">
                   {r.rfqId} · {r.city} · {r.quantity} {t.sheets.pcsUnit}
                 </div>
-                <div className="text-sm font-bold text-[var(--dropp-text)] truncate">{r.title}</div>
+                <div className="text-sm font-bold text-[var(--dropp-text)]">{r.title}</div>
                 <div className="text-xs text-[var(--dropp-accent)] font-semibold tabular-nums mt-0.5">
                   {formatFcfa(r.budgetFcfa)} · {r.offers.length} {t.rfq.offersCountLabel}
                 </div>
@@ -236,8 +387,12 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
         </div>
       ) : (
         <div className="flex-1 flex overflow-hidden">
-          {/* Conversation list */}
-          <aside className="w-full sm:w-72 border-r border-[var(--dropp-border)] overflow-y-auto shrink-0">
+          {/* Conversation list (full width on mobile until a thread is selected) */}
+          <aside
+            className={`${
+              mobileShowingThread && activeConv ? 'hidden sm:block' : 'block'
+            } w-full sm:w-72 border-r border-[var(--dropp-border)] overflow-y-auto shrink-0`}
+          >
             {conversations.length === 0 ? (
               <p className="p-6 text-xs text-[var(--dropp-muted)] text-center">{t.messages.noConversations}</p>
             ) : (
@@ -247,7 +402,10 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                   <button
                     key={conv.conversationId}
                     type="button"
-                    onClick={() => onSelectConversation(conv.conversationId)}
+                    onClick={() => {
+                      onSelectConversation(conv.conversationId);
+                      setMobileShowingThread(true);
+                    }}
                     className={`w-full p-3.5 border-b border-[var(--dropp-border)] flex items-center gap-3 text-left transition-colors ${
                       active ? 'bg-[var(--dropp-surface)]' : 'hover:bg-[var(--dropp-surface)]/60'
                     }`}
@@ -284,14 +442,26 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
 
           {/* Active Thread */}
           {activeConv && (
-            <section className="hidden sm:flex flex-1 flex-col overflow-hidden">
+            <section
+              className={`${
+                mobileShowingThread ? 'flex' : 'hidden sm:flex'
+              } flex-1 flex-col overflow-hidden`}
+            >
               <div className="px-4 py-3 border-b border-[var(--dropp-border)] flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setMobileShowingThread(false)}
+                    aria-label={t.actions.close}
+                    className="sm:hidden min-w-[38px] min-h-[38px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex items-center justify-center text-[var(--dropp-text)]"
+                  >
+                    <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                  </button>
                   <img
                     src={activeConv.shopAvatarUrl}
                     alt={activeConv.shopName}
                     referrerPolicy="no-referrer"
-                    className="w-9 h-9 rounded-full object-cover"
+                    className="w-9 h-9 rounded-full object-cover shrink-0"
                   />
                   <div className="min-w-0">
                     <div className="flex items-center gap-1">
@@ -299,7 +469,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                         {activeConv.shopName}
                       </span>
                       {activeConv.shopCertified && (
-                        <BadgeCheck className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
+                        <BadgeCheck className="w-4 h-4 text-[var(--dropp-accent)] shrink-0" aria-hidden="true" />
                       )}
                     </div>
                     <div className="text-[11px] text-[var(--dropp-accent)]">
@@ -308,14 +478,16 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setShowOfferForm((v) => !v)}
-                  className="min-h-[40px] px-3 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] text-xs font-semibold text-[var(--dropp-text)] inline-flex items-center gap-1.5"
-                >
-                  <Tag className="w-3.5 h-3.5 text-[var(--dropp-accent)]" aria-hidden="true" />
-                  <span>{t.messages.sendOfferBtn}</span>
-                </button>
+                {allowCreateOffer && (
+                  <button
+                    type="button"
+                    onClick={() => setShowOfferForm((v) => !v)}
+                    className="min-h-[40px] px-3 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] text-xs font-semibold text-[var(--dropp-text)] inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <Tag className="w-3.5 h-3.5 text-[var(--dropp-accent)]" aria-hidden="true" />
+                    <span>{t.messages.sendOfferBtn}</span>
+                  </button>
+                )}
               </div>
 
               {showOfferForm && (
@@ -365,7 +537,37 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                       className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-[var(--dropp-text)]"
                     />
                   </label>
-                  <label className="col-span-2 text-xs text-[var(--dropp-muted)] space-y-1">
+                  <label className="text-xs text-[var(--dropp-muted)] space-y-1">
+                    <span>Réf. Proforma</span>
+                    <input
+                      type="text"
+                      value={offerProformaRef}
+                      onChange={(e) => setOfferProformaRef(e.target.value)}
+                      placeholder="PF-2026-01"
+                      className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-[var(--dropp-text)]"
+                    />
+                  </label>
+                  <label className="text-xs text-[var(--dropp-muted)] space-y-1">
+                    <span>Validité (heures)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={720}
+                      value={offerValidHours}
+                      onChange={(e) => setOfferValidHours(e.target.value)}
+                      className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-[var(--dropp-text)]"
+                    />
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-[var(--dropp-text)] min-h-[40px] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={offerCounter}
+                      onChange={(e) => setOfferCounter(e.target.checked)}
+                      className="w-4 h-4 accent-[#FF5A1F]"
+                    />
+                    <span>Contre-offre</span>
+                  </label>
+                  <label className="col-span-2 sm:col-span-3 text-xs text-[var(--dropp-muted)] space-y-1">
                     <span>{t.messages.offerNoteLabel}</span>
                     <input
                       type="text"
@@ -393,9 +595,9 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                     >
                       {msg.kind === 'offer' && msg.offer ? (
                         <div className="max-w-sm w-full rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-accent)]/60 p-4 space-y-2.5">
-                          <div className="flex items-center justify-between text-xs">
+                          <div className="flex items-center justify-between text-xs gap-2">
                             <span className="font-bold text-[var(--dropp-accent)]">
-                              {t.messages.offerCardTitle}
+                              {msg.offer.isCounterOffer ? 'Contre-offre B2B' : t.messages.offerCardTitle}
                             </span>
                             <span className="text-[var(--dropp-muted)]">
                               {msg.offer.status === 'accepted'
@@ -405,6 +607,20 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                                 : t.messages.offerPending}
                             </span>
                           </div>
+                          {(msg.offer.proformaRef || msg.offer.expiresAt) && (
+                            <div className="flex flex-wrap gap-1.5 text-[10px]">
+                              {msg.offer.proformaRef && (
+                                <span className="px-2 py-0.5 rounded bg-[var(--dropp-surface-alt)] text-[var(--dropp-text)] font-mono">
+                                  #{msg.offer.proformaRef}
+                                </span>
+                              )}
+                              {msg.offer.expiresAt && (
+                                <span className="px-2 py-0.5 rounded bg-[#F5A524]/15 text-[#9A5B00] dark:text-[#FCD34D]">
+                                  Valable jusqu’au {msg.offer.expiresAt.slice(0, 10)}
+                                </span>
+                              )}
+                            </div>
+                          )}
                           <div className="text-sm font-bold text-[var(--dropp-text)]">
                             {msg.offer.productTitle}
                           </div>
@@ -416,7 +632,9 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                           </div>
                           <p className="text-xs text-[var(--dropp-muted)]">{msg.offer.note}</p>
 
-                          {msg.offer.status === 'pending' && (
+                          {msg.offer.status === 'pending' &&
+                            allowBuyerOrder &&
+                            activeConv.buyerId === session.uid && (
                             <div className="grid grid-cols-2 gap-2 pt-1">
                               <button
                                 type="button"
@@ -441,7 +659,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                             </div>
                           )}
 
-                          {msg.offer.status === 'accepted' && (
+                          {msg.offer.status === 'accepted' && allowBuyerOrder && (
                             <button
                               type="button"
                               onClick={onOpenCart}
@@ -473,6 +691,16 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                               className="max-h-44 rounded-lg mb-1.5"
                             />
                           )}
+                          {msg.kind === 'audio' && msg.mediaUrl && (
+                            <div className="mb-1.5 space-y-1">
+                              <audio src={msg.mediaUrl} controls className="max-w-full h-9" />
+                              {msg.audioDurationSec && (
+                                <div className="text-[10px] opacity-80">
+                                  Durée : {msg.audioDurationSec}s
+                                </div>
+                              )}
+                            </div>
+                          )}
                           {msg.kind === 'file' && (
                             <div className="flex items-center gap-1.5 font-semibold mb-1">
                               <FileText className="w-4 h-4" aria-hidden="true" />
@@ -494,60 +722,99 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
               </div>
 
               {/* Composer */}
-              <div className="p-3 border-t border-[var(--dropp-border)] space-y-2">
-                <div className="flex items-center gap-2 overflow-x-auto">
-                  <button
-                    type="button"
-                    onClick={() => handleAttachment('image')}
-                    className="min-h-[36px] px-3 rounded-lg bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-[11px] text-[var(--dropp-muted)] hover:text-[var(--dropp-text)] inline-flex items-center gap-1.5"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{t.messages.attachPhoto}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleAttachment('video')}
-                    className="min-h-[36px] px-3 rounded-lg bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-[11px] text-[var(--dropp-muted)] hover:text-[var(--dropp-text)] inline-flex items-center gap-1.5"
-                  >
-                    <Video className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{t.messages.attachVideo}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleAttachment('file')}
-                    className="min-h-[36px] px-3 rounded-lg bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-[11px] text-[var(--dropp-muted)] hover:text-[var(--dropp-text)] inline-flex items-center gap-1.5"
-                  >
-                    <Paperclip className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{t.messages.attachFile}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleShareLocation}
-                    className="min-h-[36px] px-3 rounded-lg bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-[11px] text-[var(--dropp-muted)] hover:text-[var(--dropp-text)] inline-flex items-center gap-1.5"
-                  >
-                    <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{t.messages.shareLocation}</span>
-                  </button>
-                </div>
+              {allowChatWrite ? (
+                <div className="p-3 border-t border-[var(--dropp-border)] space-y-2">
+                  {attachError && (
+                    <p className="text-xs text-[#B42328] dark:text-[#FCA5A5]">{attachError}</p>
+                  )}
+                  {uploadProgress !== null && (
+                    <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-xs">
+                      <span className="text-[var(--dropp-text)] font-medium">
+                        Envoi média… {uploadProgress}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => uploadAbortRef.current?.abort()}
+                        className="text-[#FCA5A5] hover:underline font-semibold"
+                      >
+                        {t.actions.cancel}
+                      </button>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                    <button
+                      type="button"
+                      onClick={() => handleAttachment('image')}
+                      className="min-h-[36px] px-3 rounded-lg bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-[11px] text-[var(--dropp-muted)] hover:text-[var(--dropp-text)] inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{t.messages.attachPhoto}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAttachment('video')}
+                      className="min-h-[36px] px-3 rounded-lg bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-[11px] text-[var(--dropp-muted)] hover:text-[var(--dropp-text)] inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <Video className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{t.messages.attachVideo}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAttachment('file')}
+                      className="min-h-[36px] px-3 rounded-lg bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-[11px] text-[var(--dropp-muted)] hover:text-[var(--dropp-text)] inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <Paperclip className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{t.messages.attachFile}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleVoiceRecording}
+                      className={`min-h-[36px] px-3 rounded-lg border text-[11px] inline-flex items-center gap-1.5 shrink-0 ${
+                        isRecording
+                          ? 'bg-[#E5484D] border-[#E5484D] text-white font-bold'
+                          : 'bg-[var(--dropp-surface)] border-[var(--dropp-border)] text-[var(--dropp-muted)] hover:text-[var(--dropp-text)]'
+                      }`}
+                    >
+                      {isRecording ? (
+                        <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                      ) : (
+                        <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      <span>{isRecording ? `Stop (${recordingSec}s)` : 'Audio'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleShareLocation}
+                      className="min-h-[36px] px-3 rounded-lg bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-[11px] text-[var(--dropp-muted)] hover:text-[var(--dropp-text)] inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{t.messages.shareLocation}</span>
+                    </button>
+                  </div>
 
-                <form onSubmit={handleSendText} className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    placeholder={t.messages.messagePlaceholder}
-                    aria-label={t.messages.messagePlaceholder}
-                    className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-sm text-[var(--dropp-text)] placeholder:text-[var(--dropp-muted)] focus:outline-none focus:border-[var(--dropp-accent)]"
-                  />
-                  <button
-                    type="submit"
-                    aria-label={t.messages.sendBtn}
-                    className="min-w-[44px] min-h-[44px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white flex items-center justify-center"
-                  >
-                    <Send className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                </form>
-              </div>
+                  <form onSubmit={handleSendText} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                      placeholder={t.messages.messagePlaceholder}
+                      aria-label={t.messages.messagePlaceholder}
+                      className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-sm text-[var(--dropp-text)] placeholder:text-[var(--dropp-muted)] focus:outline-none focus:border-[var(--dropp-accent)]"
+                    />
+                    <button
+                      type="submit"
+                      aria-label={t.messages.sendBtn}
+                      className="min-w-[44px] min-h-[44px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white flex items-center justify-center"
+                    >
+                      <Send className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </form>
+                </div>
+              ) : (
+                <div className="p-3 border-t border-[var(--dropp-border)] text-xs text-[#FCA5A5] text-center">
+                  {t.errors.suspendedBlocked}
+                </div>
+              )}
             </section>
           )}
         </div>
@@ -555,3 +822,4 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
     </div>
   );
 };
+
