@@ -1,16 +1,16 @@
 import express from 'express';
 import path from 'node:path';
 import dotenv from 'dotenv';
-import healthHandler from './api/health.js';
-import sessionHandler from './api/me/session.js';
-import cloudinarySignHandler from './api/cloudinary/sign.js';
-import adminOverviewHandler from './api/admin/overview.js';
-import adminActionHandler from './api/admin/action.js';
-import commerceActionHandler from './api/commerce/action.js';
-import directoryHandler from './api/directory.js';
-import visualSearchHandler from './api/ai/visual-search.js';
-import momoHandler from './api/payments/momo.js';
-import webhookHandler from './api/payments/webhook.js';
+import healthHandler from './api/health.ts';
+import sessionHandler from './api/me/session.ts';
+import cloudinarySignHandler from './api/cloudinary/sign.ts';
+import adminOverviewHandler from './api/admin/overview.ts';
+import adminActionHandler from './api/admin/action.ts';
+import commerceActionHandler from './api/commerce/action.ts';
+import directoryHandler from './api/directory.ts';
+import visualSearchHandler from './api/ai/visual-search.ts';
+import momoHandler from './api/payments/momo.ts';
+import webhookHandler from './api/payments/webhook.ts';
 
 dotenv.config();
 

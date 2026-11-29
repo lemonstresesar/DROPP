@@ -2,7 +2,7 @@ import {
   firebaseConfig,
   getPaymentMode,
   hasAdminCredentialsConfigured,
-} from './_lib/droppAuth.js';
+} from './_lib/droppAuth.ts';
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'GET') {

@@ -5,7 +5,7 @@ import {
   extractBearerToken,
   resolveAuthoritativeSession,
   type AuthoritativeSession,
-} from '../_lib/droppAuth.js';
+} from '../_lib/droppAuth.ts';
 
 type UploadPurpose =
   | 'post'

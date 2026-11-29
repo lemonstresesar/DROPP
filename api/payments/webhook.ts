@@ -5,7 +5,7 @@ import {
   createNotificationRecord,
   getAdminFirestore,
   getPaymentMode,
-} from '../_lib/droppAuth.js';
+} from '../_lib/droppAuth.ts';
 
 function verifyTimingSafeHexOrUtf8(provided: string, expected: string): boolean {
   if (!provided || !expected || provided.length !== expected.length) return false;

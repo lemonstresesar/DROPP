@@ -11,7 +11,7 @@ import {
   hashEscrowPin,
   resolveAuthoritativeSession,
   verifyEscrowPinHash,
-} from '../_lib/droppAuth.js';
+} from '../_lib/droppAuth.ts';
 import {
   POST_TOMBSTONE_MS,
   REFERRAL_BONUS_FCFA,
@@ -24,8 +24,8 @@ import {
   qualifiesForReferralReward,
   resolveOrderDeliveryMode,
   resolveShopCommissionPercent,
-} from '../../src/utils/commerce.js';
-import { getUnitPriceForQty } from '../../src/utils/formatters.js';
+} from '../../src/utils/commerce.ts';
+import { getUnitPriceForQty } from '../../src/utils/formatters.ts';
 
 interface CheckoutItemInput {
   postId: string;

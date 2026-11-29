@@ -4,7 +4,7 @@ import {
   createNotificationRecord,
   getAdminFirestore,
   hasAdminCredentialsConfigured,
-} from './_lib/droppAuth.js';
+} from './_lib/droppAuth.ts';
 
 export default async function handler(req: any, res: any) {
   // Allow GET or POST for cron invocation

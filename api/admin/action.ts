@@ -7,8 +7,8 @@ import {
   extractBearerToken,
   getAdminAuth,
   getAdminFirestore,
-} from '../_lib/droppAuth.js';
-import { computeCommissionSplit, resolveEscrowOnDispute } from '../../src/utils/commerce.js';
+} from '../_lib/droppAuth.ts';
+import { computeCommissionSplit, resolveEscrowOnDispute } from '../../src/utils/commerce.ts';
 
 const ALL_CATEGORIES = ['Mode', 'Électronique', 'Beauté', 'Alimentation', 'Maison', 'Autre'] as const;
 

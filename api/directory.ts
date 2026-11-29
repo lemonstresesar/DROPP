@@ -2,7 +2,7 @@ import {
   ServerConfigError,
   getAdminFirestore,
   hasAdminCredentialsConfigured,
-} from './_lib/droppAuth.js';
+} from './_lib/droppAuth.ts';
 
 interface DirectoryEntry {
   uid: string;

@@ -7,7 +7,7 @@ import {
   hasAdminCredentialsConfigured,
   resolveAuthoritativeSession,
   verifyIdTokenOrThrow,
-} from '../_lib/droppAuth.js';
+} from '../_lib/droppAuth.ts';
 
 const CATEGORIES = ['Mode', 'Électronique', 'Beauté', 'Alimentation', 'Maison', 'Autre'] as const;
 const VISUAL_SEARCH_HOURLY_LIMIT = 10;

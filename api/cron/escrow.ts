@@ -1,12 +1,12 @@
 import { Timestamp } from 'firebase-admin/firestore';
-import { createNotificationRecord, getAdminFirestore } from '../_lib/droppAuth.js';
+import { createNotificationRecord, getAdminFirestore } from '../_lib/droppAuth.ts';
 import {
   REFERRAL_BONUS_FCFA,
   computeCommissionSplit,
   isOrderEligibleForAutoEscrow,
   qualifiesForReferralReward,
   resolveShopCommissionPercent,
-} from '../../src/utils/commerce.js';
+} from '../../src/utils/commerce.ts';
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'GET' && req.method !== 'POST') {

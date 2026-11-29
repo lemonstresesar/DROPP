@@ -5,7 +5,7 @@ import {
   extractBearerToken,
   getAdminAuth,
   getAdminFirestore,
-} from '../_lib/droppAuth.js';
+} from '../_lib/droppAuth.ts';
 
 function isoFromVal(val: unknown): string {
   if (!val) return new Date().toISOString();

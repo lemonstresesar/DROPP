@@ -6,7 +6,7 @@ import {
   extractBearerToken,
   getAdminFirestore,
   getPaymentMode,
-} from '../_lib/droppAuth.js';
+} from '../_lib/droppAuth.ts';
 
 const PREMIUM_PLAN_PRICES: Record<'monthly' | 'semiannual' | 'annual', number> = {
   monthly: 25000,
