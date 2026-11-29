@@ -8,14 +8,19 @@ import {
   ClipboardList,
   CreditCard,
   FileCheck,
+  Globe,
   LayoutDashboard,
   Layers,
+  LogOut,
+  Monitor,
+  Moon,
   Percent,
   RefreshCw,
   Search,
   ShieldCheck,
   Ship,
   Store,
+  Sun,
   Trash2,
   Users,
   Video,
@@ -61,6 +66,11 @@ const ALL_CATEGORIES: MarketplaceCategory[] = [
 
 interface AdminDashboardScreenProps {
   t: DroppDictionary;
+  lang?: 'fr' | 'en';
+  onChangeLang?: (lang: 'fr' | 'en') => void;
+  themePref?: 'dark' | 'light' | 'system';
+  onChangeTheme?: (pref: 'dark' | 'light' | 'system') => void;
+  onSignOut?: () => void;
   adminUsers: AdminUserRecord[];
   withdrawalRequests: WithdrawalRequestRecord[];
   auditLogs: AuditLogEntry[];
@@ -145,6 +155,11 @@ interface AdminDashboardScreenProps {
 
 export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   t,
+  lang = 'fr',
+  onChangeLang,
+  themePref = 'dark',
+  onChangeTheme,
+  onSignOut,
   adminUsers,
   withdrawalRequests,
   auditLogs,
@@ -173,6 +188,10 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
 }) => {
   const [tab, setTab] = useState<AdminSectionTab>('overview');
   const [userSearch, setUserSearch] = useState('');
+  const [pageLimits, setPageLimits] = useState<Record<string, number>>({});
+  const getLimit = (key: string) => pageLimits[key] ?? 12;
+  const loadMoreLimit = (key: string) =>
+    setPageLimits((prev) => ({ ...prev, [key]: (prev[key] ?? 12) + 12 }));
   const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
   const [rejectionReasons, setRejectionReasons] = useState<Record<string, string>>({});
   const [kycCertTiers, setKycCertTiers] = useState<Record<string, string>>({});
@@ -330,30 +349,21 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
       <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-[var(--dropp-border)] bg-[var(--dropp-surface)] p-4 justify-between overflow-y-auto">
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onBack}
-              className="min-h-[40px] px-2.5 rounded-xl text-xs font-semibold text-[var(--dropp-muted)] hover:text-[var(--dropp-text)] hover:bg-[var(--dropp-surface-alt)] inline-flex items-center gap-1.5"
-            >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              <span>{t.admin.backToProfile}</span>
-            </button>
+            <div className="px-2 flex items-center gap-2 min-w-0">
+              <ShieldCheck className="w-5 h-5 text-[var(--dropp-accent)] shrink-0" aria-hidden="true" />
+              <h1 className="text-sm font-bold text-[var(--dropp-text)] truncate">{t.admin.title}</h1>
+            </div>
             <button
               type="button"
               onClick={onRefresh}
               aria-label={t.actions.retry}
-              className="min-w-[36px] min-h-[36px] rounded-xl border border-[var(--dropp-border)] flex items-center justify-center text-[var(--dropp-muted)] hover:text-[var(--dropp-text)]"
+              className="min-w-[36px] min-h-[36px] rounded-xl border border-[var(--dropp-border)] flex items-center justify-center text-[var(--dropp-muted)] hover:text-[var(--dropp-text)] shrink-0"
             >
               <RefreshCw
                 className={`w-4 h-4 ${adminLoading ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
             </button>
-          </div>
-
-          <div className="px-2 flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-[var(--dropp-accent)] shrink-0" aria-hidden="true" />
-            <h1 className="text-sm font-bold text-[var(--dropp-text)]">{t.admin.title}</h1>
           </div>
 
           <nav aria-label={t.admin.title} className="space-y-1">
@@ -390,6 +400,56 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             })}
           </nav>
         </div>
+
+        <div className="pt-4 mt-4 border-t border-[var(--dropp-border)] space-y-2.5">
+          {(onChangeTheme || onChangeLang) && (
+            <div className="flex items-center justify-between gap-2">
+              {onChangeTheme && (
+                <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border)]">
+                  {(
+                    [
+                      { id: 'dark' as const, Icon: Moon, label: t.profile.themeDark },
+                      { id: 'light' as const, Icon: Sun, label: t.profile.themeLight },
+                      { id: 'system' as const, Icon: Monitor, label: t.profile.themeSystem },
+                    ]
+                  ).map(({ id, Icon, label }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-label={label}
+                      onClick={() => onChangeTheme(id)}
+                      className={`p-1.5 rounded-lg ${
+                        themePref === id
+                          ? 'bg-[var(--dropp-text)] text-[var(--dropp-bg)]'
+                          : 'text-[var(--dropp-muted)]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  ))}
+                </div>
+              )}
+              {onChangeLang && (
+                <button
+                  type="button"
+                  onClick={() => onChangeLang(lang === 'fr' ? 'en' : 'fr')}
+                  className="min-h-[34px] px-2.5 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border)] text-xs font-bold text-[var(--dropp-text)] inline-flex items-center gap-1 uppercase"
+                >
+                  <Globe className="w-3.5 h-3.5 text-[var(--dropp-muted)]" aria-hidden="true" />
+                  <span>{lang}</span>
+                </button>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => (onSignOut ? onSignOut() : onBack())}
+            className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border)] hover:border-[#E5484D]/60 text-xs font-semibold text-[var(--dropp-text)] flex items-center justify-center gap-2"
+          >
+            <LogOut className="w-4 h-4 text-[#FCA5A5]" aria-hidden="true" />
+            <span>{t.auth.signOut}</span>
+          </button>
+        </div>
       </aside>
 
       {/* Main Column */}
@@ -397,29 +457,42 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
         {/* Mobile Top Bar + Horizontal Tabs */}
         <header className="lg:hidden border-b border-[var(--dropp-border)] bg-[var(--dropp-surface)] shrink-0">
           <div className="px-4 py-3 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onBack}
-              className="min-h-[40px] px-2.5 rounded-xl text-xs font-semibold text-[var(--dropp-text)] bg-[var(--dropp-surface-alt)] inline-flex items-center gap-1.5"
-            >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              <span>{t.admin.backToProfile}</span>
-            </button>
-            <div className="flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
-              <span className="text-sm font-bold text-[var(--dropp-text)]">{t.admin.title}</span>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-[var(--dropp-accent)] shrink-0" aria-hidden="true" />
+              <span className="text-sm font-bold text-[var(--dropp-text)] truncate">{t.admin.title}</span>
             </div>
-            <button
-              type="button"
-              onClick={onRefresh}
-              aria-label={t.actions.retry}
-              className="min-w-[40px] min-h-[40px] rounded-xl border border-[var(--dropp-border)] flex items-center justify-center text-[var(--dropp-text)]"
-            >
-              <RefreshCw
-                className={`w-4 h-4 ${adminLoading ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onChangeLang && (
+                <button
+                  type="button"
+                  onClick={() => onChangeLang(lang === 'fr' ? 'en' : 'fr')}
+                  className="min-h-[38px] px-2.5 rounded-xl border border-[var(--dropp-border)] text-xs font-bold uppercase text-[var(--dropp-text)]"
+                >
+                  {lang}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onRefresh}
+                aria-label={t.actions.retry}
+                className="min-w-[38px] min-h-[38px] rounded-xl border border-[var(--dropp-border)] flex items-center justify-center text-[var(--dropp-text)]"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 ${adminLoading ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+              {onSignOut && (
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  aria-label={t.auth.signOut}
+                  className="min-w-[38px] min-h-[38px] px-2.5 rounded-xl border border-[var(--dropp-border)] flex items-center justify-center text-[#FCA5A5]"
+                >
+                  <LogOut className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-1 px-3 pb-2 overflow-x-auto no-scrollbar">
             {navItems.map(({ id, label, badge }) => {
@@ -629,7 +702,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {filteredUsers.map((u) => (
+                  {filteredUsers.slice(0, getLimit('users')).map((u) => (
                     <div
                       key={u.uid}
                       className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -699,6 +772,15 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                       )}
                     </div>
                   ))}
+                  {getLimit('users') < filteredUsers.length && (
+                    <button
+                      type="button"
+                      onClick={() => loadMoreLimit('users')}
+                      className="w-full min-h-[42px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[var(--dropp-accent)] text-xs font-bold text-[var(--dropp-text)]"
+                    >
+                      {t.actions.loadMore} ({filteredUsers.length - getLimit('users')})
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -711,7 +793,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   {t.admin.emptyKyc}
                 </p>
               ) : (
-                kycApplications.map((app) => {
+                kycApplications.slice(0, getLimit('kyc')).map((app) => {
                   const chosenTier = kycCertTiers[app.applicationId] || app.requestedTier || 'standard';
                   const chosenCeiling =
                     kycCeilings[app.applicationId] ??
@@ -899,6 +981,15 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   );
                 })
               )}
+              {getLimit('kyc') < kycApplications.length && (
+                <button
+                  type="button"
+                  onClick={() => loadMoreLimit('kyc')}
+                  className="w-full min-h-[42px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[var(--dropp-accent)] text-xs font-bold text-[var(--dropp-text)]"
+                >
+                  {t.actions.loadMore} ({kycApplications.length - getLimit('kyc')})
+                </button>
+              )}
             </div>
           )}
 
@@ -909,7 +1000,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   {t.admin.emptyShops}
                 </p>
               ) : (
-                shops.map((shop) => {
+                shops.slice(0, getLimit('shops')).map((shop) => {
                   const ceilingVal =
                     shopCeilings[shop.shopId] ??
                     String(shop.beacCeilingFcfa ?? platformSettings.kycCeilingVerifiedFcfa ?? 25_000_000);
@@ -1018,6 +1109,15 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   );
                 })
               )}
+              {getLimit('shops') < shops.length && (
+                <button
+                  type="button"
+                  onClick={() => loadMoreLimit('shops')}
+                  className="w-full min-h-[42px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[var(--dropp-accent)] text-xs font-bold text-[var(--dropp-text)]"
+                >
+                  {t.actions.loadMore} ({shops.length - getLimit('shops')})
+                </button>
+              )}
             </div>
           )}
 
@@ -1028,31 +1128,66 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   {t.admin.emptyPosts}
                 </p>
               ) : (
-                posts.map((post) => (
-                  <div
-                    key={post.postId}
-                    className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div>
-                      <div className="text-sm font-bold text-[var(--dropp-text)]">{post.title}</div>
-                      <div className="text-xs text-[var(--dropp-muted)] mt-0.5">
-                        {post.shopName} · {formatFcfa(post.priceFcfa)} · {post.status}
+                <>
+                  {posts.slice(0, getLimit('posts')).map((post) => (
+                    <div
+                      key={post.postId}
+                      className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        {post.mediaType === 'video' && post.videoUrl ? (
+                          <video
+                            src={post.videoUrl}
+                            poster={post.posterUrl}
+                            controls
+                            preload="metadata"
+                            playsInline
+                            className="w-24 h-32 rounded-xl object-cover bg-black shrink-0 border border-[var(--dropp-border)]"
+                          />
+                        ) : (
+                          <img
+                            src={post.posterUrl}
+                            alt={post.title}
+                            referrerPolicy="no-referrer"
+                            className="w-24 h-32 rounded-xl object-cover bg-black shrink-0 border border-[var(--dropp-border)]"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-[var(--dropp-text)]">{post.title}</div>
+                          <div className="text-xs text-[var(--dropp-muted)] mt-0.5">
+                            {post.shopName} · {formatFcfa(post.priceFcfa)} · {post.status}
+                          </div>
+                          {post.description && (
+                            <p className="text-xs text-[var(--dropp-muted)] mt-1 line-clamp-2">
+                              {post.description}
+                            </p>
+                          )}
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onModeratePost(
+                            post.postId,
+                            post.status === 'published' ? 'rejected' : 'published'
+                          )
+                        }
+                        className="min-h-[38px] px-3.5 rounded-xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] hover:border-[var(--dropp-border-strong)] text-xs font-semibold text-[var(--dropp-text)] shrink-0"
+                      >
+                        {post.status === 'published' ? t.admin.rejectPostBtn : t.admin.approvePostBtn}
+                      </button>
                     </div>
+                  ))}
+                  {getLimit('posts') < posts.length && (
                     <button
                       type="button"
-                      onClick={() =>
-                        onModeratePost(
-                          post.postId,
-                          post.status === 'published' ? 'rejected' : 'published'
-                        )
-                      }
-                      className="min-h-[38px] px-3.5 rounded-xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] hover:border-[var(--dropp-border-strong)] text-xs font-semibold text-[var(--dropp-text)] shrink-0"
+                      onClick={() => loadMoreLimit('posts')}
+                      className="w-full min-h-[42px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[var(--dropp-accent)] text-xs font-bold text-[var(--dropp-text)]"
                     >
-                      {post.status === 'published' ? t.admin.rejectPostBtn : t.admin.approvePostBtn}
+                      {t.actions.loadMore} ({posts.length - getLimit('posts')})
                     </button>
-                  </div>
-                ))
+                  )}
+                </>
               )}
             </div>
           )}
@@ -1064,7 +1199,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   {t.admin.emptyDisputes}
                 </p>
               ) : (
-                disputes.map((d) => {
+                disputes.slice(0, getLimit('disputes')).map((d) => {
                   const splitPct = disputeSplitPct[d.disputeId] ?? 50;
                   const noteVal = disputeNotes[d.disputeId] || '';
                   return (
@@ -1176,6 +1311,15 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   );
                 })
               )}
+              {getLimit('disputes') < disputes.length && (
+                <button
+                  type="button"
+                  onClick={() => loadMoreLimit('disputes')}
+                  className="w-full min-h-[42px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[var(--dropp-accent)] text-xs font-bold text-[var(--dropp-text)]"
+                >
+                  {t.actions.loadMore} ({disputes.length - getLimit('disputes')})
+                </button>
+              )}
             </div>
           )}
 
@@ -1186,7 +1330,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   {t.admin.emptyWithdrawals}
                 </p>
               ) : (
-                withdrawalRequests.map((w) => (
+                withdrawalRequests.slice(0, getLimit('withdrawals')).map((w) => (
                   <div
                     key={w.requestId}
                     className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-3"
@@ -1255,6 +1399,15 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                     )}
                   </div>
                 ))
+              )}
+              {getLimit('withdrawals') < withdrawalRequests.length && (
+                <button
+                  type="button"
+                  onClick={() => loadMoreLimit('withdrawals')}
+                  className="w-full min-h-[42px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[var(--dropp-accent)] text-xs font-bold text-[var(--dropp-text)]"
+                >
+                  {t.actions.loadMore} ({withdrawalRequests.length - getLimit('withdrawals')})
+                </button>
               )}
             </div>
           )}
@@ -1655,22 +1808,33 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   {t.admin.emptyAudit}
                 </p>
               ) : (
-                auditLogs.map((entry) => (
-                  <div
-                    key={entry.logId}
-                    className="p-3.5 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-xs space-y-1"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-bold text-[var(--dropp-text)]">
-                        {entry.action} · {entry.targetType}:{entry.targetId}
-                      </span>
-                      <span className="text-[11px] text-[var(--dropp-muted)]">
-                        {entry.actorName} · {entry.createdAt.slice(0, 16).replace('T', ' ')}
-                      </span>
+                <>
+                  {auditLogs.slice(0, getLimit('audit')).map((entry) => (
+                    <div
+                      key={entry.logId}
+                      className="p-3.5 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-xs space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-[var(--dropp-text)]">
+                          {entry.action} · {entry.targetType}:{entry.targetId}
+                        </span>
+                        <span className="text-[11px] text-[var(--dropp-muted)]">
+                          {entry.actorName} · {entry.createdAt.slice(0, 16).replace('T', ' ')}
+                        </span>
+                      </div>
+                      <p className="text-[var(--dropp-muted)]">{entry.details}</p>
                     </div>
-                    <p className="text-[var(--dropp-muted)]">{entry.details}</p>
-                  </div>
-                ))
+                  ))}
+                  {getLimit('audit') < auditLogs.length && (
+                    <button
+                      type="button"
+                      onClick={() => loadMoreLimit('audit')}
+                      className="w-full min-h-[42px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[var(--dropp-accent)] text-xs font-bold text-[var(--dropp-text)]"
+                    >
+                      {t.actions.loadMore} ({auditLogs.length - getLimit('audit')})
+                    </button>
+                  )}
+                </>
               )}
             </div>
           )}

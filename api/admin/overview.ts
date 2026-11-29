@@ -143,9 +143,10 @@ export default async function handler(req: any, res: any) {
 
     const rawSettings = settingsSnap.data() as Record<string, unknown> | undefined;
     const platformSettings = {
-      commissionPercent: Number(rawSettings?.commissionPercent ?? 3.5),
+      commissionPercent: Number(rawSettings?.commissionPercent ?? 5),
+      certifiedCommissionPercent: Number(rawSettings?.certifiedCommissionPercent ?? 3.5),
       premiumCommissionPercent: Number(rawSettings?.premiumCommissionPercent ?? 2),
-      officialCommissionPercent: Number(rawSettings?.officialCommissionPercent ?? 0),
+      officialCommissionPercent: Number(rawSettings?.officialCommissionPercent ?? 2),
       autoEscrowHours: Number(rawSettings?.autoEscrowHours ?? 48),
       kycCeilingStandardFcfa: Number(rawSettings?.kycCeilingStandardFcfa ?? 2000000),
       kycCeilingVerifiedFcfa: Number(rawSettings?.kycCeilingVerifiedFcfa ?? 10000000),

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Timestamp } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import {
   AuthError,
   ServerConfigError,
@@ -7,6 +7,7 @@ import {
   createNotificationRecord,
   extractBearerToken,
   getAdminFirestore,
+  getPaymentMode,
   hashEscrowPin,
   resolveAuthoritativeSession,
   verifyEscrowPinHash,
@@ -17,8 +18,12 @@ import {
   calculateVendorShippingFcfa,
   canReducePostPrice,
   computeCommissionSplit,
+  computePostEffectiveUnitPrice,
+  computeReducedTiers,
   computeReferralDiscountFcfa,
   qualifiesForReferralReward,
+  resolveOrderDeliveryMode,
+  resolveShopCommissionPercent,
 } from '../../src/utils/commerce.js';
 import { getUnitPriceForQty } from '../../src/utils/formatters.js';
 
@@ -27,7 +32,6 @@ interface CheckoutItemInput {
   variantId?: string;
   qty: number;
   isSample?: boolean;
-  weightKg?: number;
   acceptedOfferId?: string;
   conversationId?: string;
   rfqId?: string;
@@ -66,17 +70,40 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
-  const token = extractBearerToken(req);
-  if (!token) {
-    res.status(401).json({ error: 'Authentification requise.' });
-    return;
-  }
-
   try {
     const body = (req.body || {}) as Record<string, unknown>;
     const action = String(body.action || '');
     const db = getAdminFirestore();
     const now = Timestamp.now();
+
+    if (action === 'record_post_engagement') {
+      const postId = String(body.postId || '').trim();
+      const kind = body.kind === 'share' ? 'share' : 'view';
+      if (!postId || !/^[a-zA-Z0-9_-]{3,80}$/.test(postId)) {
+        res.status(400).json({ error: 'postId invalide.' });
+        return;
+      }
+      const postRef = db.collection('posts').doc(postId);
+      const snap = await postRef.get();
+      if (!snap.exists || snap.data()?.status !== 'published') {
+        res.status(404).json({ error: 'Publication introuvable.' });
+        return;
+      }
+      await postRef.set(
+        kind === 'share'
+          ? { sharesCount: FieldValue.increment(1) }
+          : { viewsCount: FieldValue.increment(1) },
+        { merge: true }
+      );
+      res.status(200).json({ ok: true, postId, kind });
+      return;
+    }
+
+    const token = extractBearerToken(req);
+    if (!token) {
+      res.status(401).json({ error: 'Authentification requise.' });
+      return;
+    }
 
     if (action === 'apply_referral') {
       const session = await resolveAuthoritativeSession(token);
@@ -194,6 +221,12 @@ export default async function handler(req: any, res: any) {
     if (action === 'wallet_deposit') {
       if (session.role === 'admin') {
         res.status(403).json({ error: 'Le Super Admin n’a pas de portefeuille personnel.' });
+        return;
+      }
+      if (getPaymentMode() === 'live') {
+        res.status(403).json({
+          error: 'En mode LIVE, le rechargement nécessite une confirmation Mobile Money via la passerelle de paiement.',
+        });
         return;
       }
       const idempotencyKey = String(body.idempotencyKey || '').trim();
@@ -357,9 +390,11 @@ export default async function handler(req: any, res: any) {
           : body.paymentMethod === 'orange_money'
             ? 'orange_money'
             : 'mtn_momo';
-      const simulateMobileSuccess = body.simulateMobileSuccess !== false;
+      const paymentMode = getPaymentMode();
+      const simulateMobileSuccess = paymentMode === 'live' ? false : body.simulateMobileSuccess !== false;
       const deliveryCity = String(body.deliveryCity || '').trim();
-      const deliveryNeighborhood = String(body.deliveryNeighborhood || '').trim();
+      const rawNeighborhood = String(body.deliveryNeighborhood || '').trim();
+      const deliveryLocationId = String(body.deliveryLocationId || '').trim();
       const deliveryPhone = String(body.deliveryPhone || '').trim();
       const carrierMapRaw =
         body.carrierMap && typeof body.carrierMap === 'object'
@@ -370,10 +405,17 @@ export default async function handler(req: any, res: any) {
         res.status(400).json({ error: 'Panier vide ou clé anti-doublon manquante.' });
         return;
       }
-      if (!deliveryCity || !deliveryNeighborhood || deliveryPhone.length < 8) {
-        res.status(400).json({ error: 'Ville, quartier et téléphone de livraison (≥ 8 chiffres) requis.' });
+      if (!deliveryCity || deliveryPhone.length < 8) {
+        res.status(400).json({ error: 'Ville et téléphone de livraison (≥ 8 chiffres) requis.' });
         return;
       }
+
+      const activeLocationsSnap = await db
+        .collection('deliveryLocations')
+        .where('active', '==', true)
+        .limit(1)
+        .get();
+      const hasConfiguredLocations = !activeLocationsSnap.empty;
 
       const outcome = await db.runTransaction(async (tx) => {
         const keyRef = db.collection('idempotencyKeys').doc(`${session.uid}_${idempotencyKey}`);
@@ -381,6 +423,23 @@ export default async function handler(req: any, res: any) {
         if (keySnap.exists) {
           throw new AuthError('Commande déjà enregistrée (protection anti-doublon).', 409);
         }
+
+        let resolvedLocation: Record<string, unknown> | null = null;
+        if (deliveryLocationId) {
+          const locSnap = await tx.get(db.collection('deliveryLocations').doc(deliveryLocationId));
+          if (!locSnap.exists || locSnap.data()?.active === false) {
+            throw new AuthError('Point de livraison sélectionné introuvable ou inactif.', 400);
+          }
+          resolvedLocation = locSnap.data() as Record<string, unknown>;
+          const locCity = String(resolvedLocation.city || '').trim().toLowerCase();
+          if (locCity !== deliveryCity.toLowerCase()) {
+            throw new AuthError(`Ce lieu appartient à la ville de ${resolvedLocation.city}, pas ${deliveryCity}.`, 400);
+          }
+        }
+
+        const deliveryNeighborhood = resolvedLocation
+          ? `${String(resolvedLocation.neighborhood || '').trim()} — ${String(resolvedLocation.name || '').trim()}`.slice(0, 80)
+          : rawNeighborhood || deliveryCity;
 
         const buyerUserSnap = await tx.get(db.collection('users').doc(session.uid));
         const buyerData = (buyerUserSnap.data() as Record<string, unknown> | undefined) || {};
@@ -390,6 +449,7 @@ export default async function handler(req: any, res: any) {
 
         const settingsSnap = await tx.get(db.collection('platformConfig').doc('settings'));
         const defaultCommission = Number(settingsSnap.data()?.commissionPercent ?? 5);
+        const certifiedCommission = Number(settingsSnap.data()?.certifiedCommissionPercent ?? 3.5);
         const premiumCommission = Number(settingsSnap.data()?.premiumCommissionPercent ?? 2);
 
         const uniquePostIds = Array.from(new Set(rawItems.map((i) => String(i.postId || '')).filter(Boolean)));
@@ -427,7 +487,6 @@ export default async function handler(req: any, res: any) {
           qty: number;
           isSample: boolean;
           unitPriceFcfa: number;
-          weightKg: number;
           posterUrl: string;
         };
 
@@ -439,12 +498,23 @@ export default async function handler(req: any, res: any) {
           }
         >();
 
+        const combinedQtyByPostId = new Map<string, number>();
+        for (const rawItem of rawItems) {
+          if (rawItem.isSample || rawItem.acceptedOfferId) continue;
+          const pid = String(rawItem.postId || '');
+          if (!pid) continue;
+          const q = Math.max(1, Math.round(Number(rawItem.qty || 1)));
+          combinedQtyByPostId.set(pid, (combinedQtyByPostId.get(pid) || 0) + q);
+        }
+
+        const postSalesDelta = new Map<string, number>();
+        const nowMs = Date.now();
+
         for (const rawItem of rawItems) {
           const qty = Math.max(1, Math.round(Number(rawItem.qty || 1)));
           const isSample = Boolean(rawItem.isSample);
           const rawPostId = String(rawItem.postId || '');
           const post = postMap.get(rawPostId);
-          const weightKg = Math.max(0, Number(rawItem.weightKg ?? 0));
 
           if (rawItem.acceptedOfferId && rawItem.conversationId) {
             const msgSnap = await tx.get(
@@ -490,7 +560,6 @@ export default async function handler(req: any, res: any) {
               qty,
               isSample: false,
               unitPriceFcfa,
-              weightKg,
               posterUrl: String(post?.posterUrl || offerShop.avatarUrl || ''),
             });
             groupedByShop.set(offerShopId, existingGroup);
@@ -539,14 +608,13 @@ export default async function handler(req: any, res: any) {
               qty,
               isSample: false,
               unitPriceFcfa,
-              weightKg,
               posterUrl: String(rfqData.photoUrl || offerShop.avatarUrl || ''),
             });
             groupedByShop.set(offerShopId, existingGroup);
             continue;
           }
 
-          if (!post || post.status !== 'published' || post.deletedAt || post.tombstoneUntil) {
+          if (!post || post.status !== 'published' || post.deletedAt || post.tombstoneUntil || post.isAvailable === false) {
             throw new AuthError(`Produit indisponible ou supprimé (${rawItem.postId}).`, 400);
           }
           const shopId = String(post.shopId || '');
@@ -556,11 +624,11 @@ export default async function handler(req: any, res: any) {
           }
 
           const moq = Math.max(1, Number(post.moq ?? 1));
-          if (!isSample && qty < moq) {
-            throw new AuthError(`Quantité inférieure au MOQ (${moq}) pour ${post.title}.`, 400);
+          const combinedPostQty = isSample ? qty : combinedQtyByPostId.get(rawPostId) || qty;
+          if (!isSample && combinedPostQty < moq) {
+            throw new AuthError(`Quantité totale inférieure au MOQ (${moq}) pour ${post.title}.`, 400);
           }
 
-          // Zero-stock rule (#24): variants are never blocked by stock === 0
           const variants = Array.isArray(post.variants)
             ? (post.variants as Array<{ id: string; label: string; priceDeltaFcfa: number }>)
             : [];
@@ -568,18 +636,25 @@ export default async function handler(req: any, res: any) {
             variants.find((v) => v.id === rawItem.variantId) ||
             variants[0] || { id: 'default', label: 'Standard', priceDeltaFcfa: 0 };
 
-          const unitPriceFcfa = isSample
-            ? Number(post.samplePriceFcfa ?? post.priceFcfa ?? 0) + Number(variant.priceDeltaFcfa ?? 0)
-            : getUnitPriceForQty(
-                Array.isArray(post.tiers) ? (post.tiers as Array<{ minQty: number; maxQty: number | null; unitPriceFcfa: number }>) : [],
-                qty,
-                Number(post.priceFcfa ?? 0),
-                Number(variant.priceDeltaFcfa ?? 0)
-              );
+          const unitPriceFcfa = computePostEffectiveUnitPrice(
+            {
+              tiers: Array.isArray(post.tiers) ? (post.tiers as Array<{ minQty: number; maxQty: number | null; unitPriceFcfa: number }>) : [],
+              priceFcfa: Number(post.priceFcfa ?? 0),
+              samplePriceFcfa: typeof post.samplePriceFcfa === 'number' ? post.samplePriceFcfa : undefined,
+              promoPercent: typeof post.promoPercent === 'number' ? post.promoPercent : undefined,
+              promoExpiresAt: typeof post.promoExpiresAt === 'string' ? post.promoExpiresAt : undefined,
+            },
+            Number(variant.priceDeltaFcfa ?? 0),
+            combinedPostQty,
+            isSample,
+            nowMs
+          );
 
           if (unitPriceFcfa <= 0) {
             throw new AuthError(`Prix invalide sur ${post.title}.`, 400);
           }
+
+          postSalesDelta.set(String(post.postId), (postSalesDelta.get(String(post.postId)) || 0) + qty);
 
           const existingGroup = groupedByShop.get(shopId) || { shop, items: [] };
           existingGroup.items.push({
@@ -593,7 +668,6 @@ export default async function handler(req: any, res: any) {
             qty,
             isSample,
             unitPriceFcfa,
-            weightKg,
             posterUrl: String(post.posterUrl || ''),
           });
           groupedByShop.set(shopId, existingGroup);
@@ -626,6 +700,7 @@ export default async function handler(req: any, res: any) {
           referralDiscountFcfa: number;
           totalFcfa: number;
           carrierName?: string;
+          deliveryMode: 'pickup' | 'intra_city' | 'inter_city';
           commissionRatePercent: number;
           commissionFcfa: number;
           netVendorFcfa: number;
@@ -637,14 +712,27 @@ export default async function handler(req: any, res: any) {
 
         for (const [shopId, group] of groupedByShop.entries()) {
           const subtotalFcfa = group.items.reduce((sum, i) => sum + i.unitPriceFcfa * i.qty, 0);
-          const totalWeightKg = group.items.reduce((sum, i) => sum + (i.weightKg || 0) * i.qty, 0);
           const rawCarrier = carrierMapRaw[shopId];
           const carrierId = VALID_CARRIERS.has(rawCarrier) ? (rawCarrier as any) : undefined;
-
           const shopCity = String(group.shop.city || 'Douala');
+          const deliveryMode = resolveOrderDeliveryMode(carrierId, shopCity, deliveryCity);
+
+          if (deliveryMode !== 'pickup') {
+            if (hasConfiguredLocations && !resolvedLocation) {
+              throw new AuthError('Veuillez sélectionner un lieu de livraison prédéfini compatible.', 400);
+            }
+            if (resolvedLocation) {
+              const allowedCarriers = Array.isArray(resolvedLocation.carrierIds)
+                ? (resolvedLocation.carrierIds as string[])
+                : [];
+              if (carrierId && allowedCarriers.length > 0 && !allowedCarriers.includes(carrierId)) {
+                throw new AuthError(`Le lieu « ${resolvedLocation.name} » n’est pas compatible avec le transporteur choisi.`, 400);
+              }
+            }
+          }
+
           const shippingFeeFcfa = calculateVendorShippingFcfa(subtotalFcfa, shopCity, deliveryCity, {
             carrierId,
-            weightKg: totalWeightKg,
           });
 
           const referralDiscountFcfa = !firstOrderDiscountApplied
@@ -653,7 +741,19 @@ export default async function handler(req: any, res: any) {
           if (referralDiscountFcfa > 0) firstOrderDiscountApplied = true;
 
           const totalFcfa = Math.max(0, subtotalFcfa + shippingFeeFcfa - referralDiscountFcfa);
-          const shopCommissionRate = group.shop.isPremium ? premiumCommission : defaultCommission;
+          const shopCommissionRate = resolveShopCommissionPercent(
+            {
+              isCertified: Boolean(group.shop.isCertified),
+              isPremium: Boolean(group.shop.isPremium),
+              premiumUntil: typeof group.shop.premiumUntil === 'string' ? group.shop.premiumUntil : undefined,
+            },
+            {
+              commissionPercent: defaultCommission,
+              certifiedCommissionPercent: certifiedCommission,
+              premiumCommissionPercent: premiumCommission,
+            },
+            nowMs
+          );
           const split = computeCommissionSplit(subtotalFcfa, shippingFeeFcfa, shopCommissionRate);
 
           grandTotal += totalFcfa;
@@ -668,6 +768,7 @@ export default async function handler(req: any, res: any) {
             referralDiscountFcfa,
             totalFcfa,
             carrierName: carrierId,
+            deliveryMode,
             commissionRatePercent: split.commissionRatePercent,
             commissionFcfa: split.commissionFcfa,
             netVendorFcfa: split.netVendorFcfa,
@@ -686,9 +787,15 @@ export default async function handler(req: any, res: any) {
           createdAt: now,
         });
 
-        const isMobileFailure = paymentMethod !== 'wallet' && !simulateMobileSuccess;
+        const isAwaitingMobileGateway = paymentMethod !== 'wallet' && paymentMode === 'live';
+        const isMobileFailure = paymentMethod !== 'wallet' && !isAwaitingMobileGateway && !simulateMobileSuccess;
+        const holdForMobile = isAwaitingMobileGateway || isMobileFailure;
 
         for (const ord of preparedOrders) {
+          const needsProofCode =
+            !holdForMobile && (ord.deliveryMode === 'intra_city' || ord.deliveryMode === 'pickup');
+          const proofCode = needsProofCode ? String(crypto.randomInt(1000, 10000)) : undefined;
+
           tx.set(db.collection('orders').doc(ord.orderId), {
             orderId: ord.orderId,
             globalOrderId,
@@ -703,13 +810,22 @@ export default async function handler(req: any, res: any) {
             ...(ord.referralDiscountFcfa > 0 ? { referralDiscountFcfa: ord.referralDiscountFcfa } : {}),
             totalFcfa: ord.totalFcfa,
             ...(ord.carrierName ? { carrierName: ord.carrierName } : {}),
+            deliveryMode: ord.deliveryMode,
+            ...(resolvedLocation && ord.deliveryMode !== 'pickup'
+              ? {
+                  deliveryLocationId: String(resolvedLocation.locationId || deliveryLocationId),
+                  deliveryLocationName: String(resolvedLocation.name || ''),
+                  deliveryLocationType: resolvedLocation.type === 'agence' ? 'agence' : 'relais',
+                }
+              : {}),
+            ...(proofCode ? { deliveryProofCode: proofCode } : {}),
             commissionRatePercent: ord.commissionRatePercent,
             commissionFcfa: ord.commissionFcfa,
             netVendorFcfa: ord.netVendorFcfa,
             paymentMethod,
-            isSimulatedPayment: true,
+            isSimulatedPayment: paymentMode !== 'live',
             escrowStatus: 'held',
-            status: isMobileFailure ? 'awaiting_payment' : 'pending',
+            status: holdForMobile ? 'awaiting_payment' : 'pending',
             deliveryCity,
             deliveryNeighborhood,
             deliveryPhone,
@@ -718,7 +834,7 @@ export default async function handler(req: any, res: any) {
             updatedAt: now,
           });
 
-          if (!isMobileFailure && ord.vendorOwnerId) {
+          if (!holdForMobile && ord.vendorOwnerId) {
             const curPending = vendorWalletMap.get(ord.vendorOwnerId) ?? 0;
             vendorWalletMap.set(ord.vendorOwnerId, curPending + ord.totalFcfa);
             tx.set(
@@ -733,9 +849,33 @@ export default async function handler(req: any, res: any) {
           }
         }
 
+        if (!holdForMobile) {
+          for (const [pid, delta] of postSalesDelta.entries()) {
+            const existingPost = postMap.get(pid);
+            const curSales = Number(existingPost?.salesCount ?? 0);
+            tx.set(
+              db.collection('posts').doc(pid),
+              { salesCount: curSales + delta, updatedAt: now },
+              { merge: true }
+            );
+          }
+        }
+
+        if (isAwaitingMobileGateway) {
+          return {
+            ok: true as const,
+            awaitingPayment: true as const,
+            globalOrderId,
+            grandTotal,
+            orderCount: preparedOrders.length,
+            preparedOrders,
+          };
+        }
+
         if (isMobileFailure) {
           return {
             ok: false as const,
+            awaitingPayment: false as const,
             globalOrderId,
             grandTotal,
             orderCount: preparedOrders.length,
@@ -768,12 +908,13 @@ export default async function handler(req: any, res: any) {
               : `${paymentMethod === 'mtn_momo' ? 'MTN MoMo' : 'Orange Money'} · ${globalOrderId}`,
           referenceId: globalOrderId,
           status: 'completed',
-          isSimulated: true,
+          isSimulated: paymentMode !== 'live',
           createdAt: now,
         });
 
         return {
           ok: true as const,
+          awaitingPayment: false as const,
           globalOrderId,
           grandTotal,
           orderCount: preparedOrders.length,
@@ -781,7 +922,7 @@ export default async function handler(req: any, res: any) {
         };
       });
 
-      if (outcome.ok) {
+      if (outcome.ok && !outcome.awaitingPayment) {
         await Promise.all(
           outcome.preparedOrders.map((ord) =>
             createNotificationRecord(db, {
@@ -809,6 +950,7 @@ export default async function handler(req: any, res: any) {
 
       res.status(200).json({
         ok: true,
+        awaitingPayment: outcome.awaitingPayment,
         globalOrderId: outcome.globalOrderId,
         grandTotal: outcome.grandTotal,
         orderCount: outcome.orderCount,
@@ -824,9 +966,17 @@ export default async function handler(req: any, res: any) {
           : body.paymentMethod === 'orange_money'
             ? 'orange_money'
             : 'mtn_momo';
-      const simulateMobileSuccess = body.simulateMobileSuccess !== false;
+      const paymentMode = getPaymentMode();
+      const simulateMobileSuccess = paymentMode === 'live' ? false : body.simulateMobileSuccess !== false;
       if (!orderId) {
         res.status(400).json({ error: 'orderId requis.' });
+        return;
+      }
+      if (paymentMethod !== 'wallet' && paymentMode === 'live') {
+        res.status(400).json({
+          error: 'En mode LIVE, finalisez le paiement Mobile Money via la passerelle avant confirmation.',
+          awaitingPayment: true,
+        });
         return;
       }
       if (paymentMethod !== 'wallet' && !simulateMobileSuccess) {
@@ -871,9 +1021,21 @@ export default async function handler(req: any, res: any) {
           );
         }
 
+        const mode = String(order.deliveryMode || '');
+        const needsProofCode =
+          !order.deliveryProofCode &&
+          (mode === 'intra_city' ||
+            mode === 'pickup' ||
+            (!mode && !['finexs', 'danay', 'touristique'].includes(String(order.carrierName || ''))));
+
         tx.set(
           orderRef,
-          { status: 'pending', paymentMethod, updatedAt: now },
+          {
+            status: 'pending',
+            paymentMethod,
+            ...(needsProofCode ? { deliveryProofCode: String(crypto.randomInt(1000, 10000)) } : {}),
+            updatedAt: now,
+          },
           { merge: true }
         );
 
@@ -927,6 +1089,24 @@ export default async function handler(req: any, res: any) {
         }
         if (order.status !== 'pending' && order.status !== 'awaiting_payment') {
           throw new AuthError('Annulation impossible : commande déjà confirmée par le fournisseur.', 400);
+        }
+        const orderItems = Array.isArray(order.items) ? (order.items as Array<{ postId?: string }>) : [];
+        const itemPostIds = Array.from(
+          new Set(orderItems.map((i) => String(i.postId || '')).filter((id) => id && !id.startsWith('offer-') && !id.startsWith('rfq-')))
+        );
+        if (itemPostIds.length > 0) {
+          const itemPostSnaps = await Promise.all(
+            itemPostIds.map((pid) => tx.get(db.collection('posts').doc(pid)))
+          );
+          const hasDeletedItem = itemPostSnaps.some(
+            (s) => s.exists && Boolean(s.data()?.deletedAt || s.data()?.tombstoneUntil)
+          );
+          if (hasDeletedItem) {
+            throw new AuthError(
+              'Annulation impossible : un produit de cette commande a été supprimé (non annulable).',
+              400
+            );
+          }
         }
 
         const wasPaidIntoEscrow = order.status === 'pending';
@@ -1045,6 +1225,7 @@ export default async function handler(req: any, res: any) {
             referredByCode,
             hasCompletedFirstOrder,
             orderStatus: 'delivered',
+            subtotalFcfa: subtotal,
           }) &&
           referredByCode
         ) {
@@ -1062,12 +1243,15 @@ export default async function handler(req: any, res: any) {
           }
         }
 
+        const nowIso = now.toDate().toISOString();
         tx.set(
           orderRef,
           {
             status: 'delivered',
             escrowStatus: 'released',
-            deliveredAt: order.deliveredAt || now.toDate().toISOString(),
+            deliveredAt: order.deliveredAt || nowIso,
+            buyerReceivedAt: nowIso,
+            escrowReleasedAt: nowIso,
             commissionRatePercent: split.commissionRatePercent,
             commissionFcfa: split.commissionFcfa,
             netVendorFcfa: split.netVendorFcfa,
@@ -1160,7 +1344,7 @@ export default async function handler(req: any, res: any) {
         await createNotificationRecord(db, {
           userId: result.referrerUid,
           category: 'orders',
-          title: 'Prime parrainage +5 000 FCFA créditée',
+          title: `Prime parrainage +${REFERRAL_BONUS_FCFA.toLocaleString('fr-FR')} FCFA créditée`,
           body: `Votre filleul ${session.displayName} vient de finaliser sa première commande.`,
           linkRoute: 'profile',
         });
@@ -1329,8 +1513,12 @@ export default async function handler(req: any, res: any) {
         return;
       }
       const carrierName = typeof body.carrierName === 'string' ? body.carrierName.trim().slice(0, 80) : undefined;
+      const courierName = typeof body.courierName === 'string' ? body.courierName.trim().slice(0, 80) : undefined;
+      const courierPhone = typeof body.courierPhone === 'string' ? body.courierPhone.trim().slice(0, 32) : undefined;
+      const waybillNumber = typeof body.waybillNumber === 'string' ? body.waybillNumber.trim().slice(0, 60) : undefined;
+      const waybillPhotoUrl = typeof body.waybillPhotoUrl === 'string' ? body.waybillPhotoUrl.trim().slice(0, 500) : undefined;
       const sealCode = typeof body.sealCode === 'string' ? body.sealCode.trim().slice(0, 40) : undefined;
-      const departureWeightKg = body.departureWeightKg !== undefined ? Number(body.departureWeightKg) : undefined;
+      const nowIso = now.toDate().toISOString();
 
       const info = await db.runTransaction(async (tx) => {
         const orderRef = db.collection('orders').doc(orderId);
@@ -1351,6 +1539,19 @@ export default async function handler(req: any, res: any) {
 
         if (!valid) {
           throw new AuthError(`Transition non autorisée (${current} -> ${nextStatus}).`, 400);
+        }
+
+        const mode = String(order.deliveryMode || 'intra_city');
+        if (nextStatus === 'delivering') {
+          if (mode === 'intra_city') {
+            if (!courierName || !courierPhone || courierPhone.replace(/\D/g, '').length < 8) {
+              throw new AuthError('Nom et téléphone du livreur requis pour démarrer le suivi en ville.', 400);
+            }
+          } else if (mode === 'inter_city') {
+            if (!(carrierName || order.carrierName) || !(waybillNumber || sealCode || order.waybillNumber || order.sealCode)) {
+              throw new AuthError('Agence et numéro de bordereau requis pour une expédition inter-villes.', 400);
+            }
+          }
         }
 
         const buyerId = String(order.buyerId || '');
@@ -1403,9 +1604,14 @@ export default async function handler(req: any, res: any) {
           {
             status: nextStatus,
             ...(carrierName ? { carrierName } : {}),
+            ...(courierName ? { courierName } : {}),
+            ...(courierPhone ? { courierPhone } : {}),
+            ...(waybillNumber ? { waybillNumber } : {}),
+            ...(waybillPhotoUrl ? { waybillPhotoUrl } : {}),
             ...(sealCode ? { sealCode } : {}),
-            ...(Number.isFinite(departureWeightKg) ? { departureWeightKg } : {}),
-            ...(nextStatus === 'delivered' ? { deliveredAt: now.toDate().toISOString() } : {}),
+            ...(nextStatus === 'confirmed' ? { confirmedAt: nowIso } : {}),
+            ...(nextStatus === 'delivering' ? { shippedAt: nowIso } : {}),
+            ...(nextStatus === 'delivered' ? { deliveredAt: nowIso } : {}),
             updatedAt: now,
           },
           { merge: true }
@@ -1415,8 +1621,8 @@ export default async function handler(req: any, res: any) {
 
       if (info.buyerId) {
         const statusTitles: Record<string, string> = {
-          confirmed: 'Commande confirmée par le grossiste',
-          delivering: 'Colis expédié',
+          confirmed: 'Commande préparée par le grossiste',
+          delivering: courierName ? `Remis au livreur (${courierName})` : 'Colis remis au transporteur',
           delivered: 'Livraison signalée — confirmez pour libérer le séquestre',
           cancelled: 'Commande annulée & remboursée',
         };
@@ -1424,13 +1630,126 @@ export default async function handler(req: any, res: any) {
           userId: info.buyerId,
           category: 'orders',
           title: statusTitles[nextStatus] || 'Mise à jour commande',
-          body: `Commande ${orderId} : statut passé à ${nextStatus}.`,
+          body: courierName
+            ? `Commande ${orderId} confiée à ${courierName} (${courierPhone}). Préparez votre code à 4 chiffres.`
+            : `Commande ${orderId} mise à jour.`,
           linkRoute: 'profile',
           targetId: orderId,
         });
       }
 
       res.status(200).json({ ok: true, orderId, status: nextStatus });
+      return;
+    }
+
+    if (action === 'verify_delivery_proof_code') {
+      if (session.role !== 'vendor' || session.vendorStatus !== 'approved') {
+        res.status(403).json({ error: 'Réservé aux vendeurs approuvés.' });
+        return;
+      }
+      const orderId = String(body.orderId || '').trim();
+      const code = String(body.code || '').trim();
+      if (!orderId || !/^\d{4}$/.test(code)) {
+        res.status(400).json({ error: 'Code à 4 chiffres requis.' });
+        return;
+      }
+      const nowIso = now.toDate().toISOString();
+      const result = await db.runTransaction(async (tx) => {
+        const orderRef = db.collection('orders').doc(orderId);
+        const orderSnap = await tx.get(orderRef);
+        if (!orderSnap.exists) throw new AuthError('Commande introuvable.', 404);
+        const ord = orderSnap.data() as Record<string, unknown>;
+        if (ord.vendorOwnerId !== session.uid) throw new AuthError('Accès refusé.', 403);
+        if (ord.status === 'cancelled' || ord.status === 'awaiting_payment') {
+          throw new AuthError('Commande non livrable.', 400);
+        }
+        const expectedCode = String(ord.deliveryProofCode || '');
+        if (!expectedCode || expectedCode !== code) {
+          throw new AuthError('Code de remise incorrect.', 400);
+        }
+        tx.set(
+          orderRef,
+          {
+            status: 'delivered',
+            proofValidatedAt: nowIso,
+            deliveredAt: ord.deliveredAt || nowIso,
+            shippedAt: ord.shippedAt || nowIso,
+            updatedAt: now,
+          },
+          { merge: true }
+        );
+        return { buyerId: String(ord.buyerId || '') };
+      });
+      if (result.buyerId) {
+        await createNotificationRecord(db, {
+          userId: result.buyerId,
+          category: 'orders',
+          title: 'Code de réception validé',
+          body: `La remise du colis ${orderId} a été confirmée. Confirmez « Reçu » pour libérer immédiatement les fonds.`,
+          linkRoute: 'profile',
+          targetId: orderId,
+        });
+      }
+      res.status(200).json({ ok: true, orderId, proofValidatedAt: nowIso });
+      return;
+    }
+
+    if (action === 'mark_arrived_at_agency') {
+      if (session.role !== 'vendor' || session.vendorStatus !== 'approved') {
+        res.status(403).json({ error: 'Réservé aux vendeurs approuvés.' });
+        return;
+      }
+      const orderId = String(body.orderId || '').trim();
+      const waybillNumber = typeof body.waybillNumber === 'string' ? body.waybillNumber.trim().slice(0, 60) : undefined;
+      const waybillPhotoUrl = typeof body.waybillPhotoUrl === 'string' ? body.waybillPhotoUrl.trim().slice(0, 500) : undefined;
+      const carrierName = typeof body.carrierName === 'string' ? body.carrierName.trim().slice(0, 80) : undefined;
+      if (!orderId) {
+        res.status(400).json({ error: 'orderId requis.' });
+        return;
+      }
+      const nowIso = now.toDate().toISOString();
+      const result = await db.runTransaction(async (tx) => {
+        const orderRef = db.collection('orders').doc(orderId);
+        const orderSnap = await tx.get(orderRef);
+        if (!orderSnap.exists) throw new AuthError('Commande introuvable.', 404);
+        const ord = orderSnap.data() as Record<string, unknown>;
+        if (ord.vendorOwnerId !== session.uid) throw new AuthError('Accès refusé.', 403);
+        const finalWaybill = waybillNumber || String(ord.waybillNumber || ord.sealCode || '');
+        if (!finalWaybill) {
+          throw new AuthError('Numéro de bordereau requis avant de signaler l’arrivée à l’agence.', 400);
+        }
+        const finalCarrier = carrierName || String(ord.carrierName || 'Agence');
+        tx.set(
+          orderRef,
+          {
+            status: 'delivered',
+            carrierName: finalCarrier,
+            waybillNumber: finalWaybill,
+            ...(waybillPhotoUrl ? { waybillPhotoUrl } : {}),
+            shippedAt: ord.shippedAt || nowIso,
+            arrivedAtAgencyAt: nowIso,
+            deliveredAt: ord.deliveredAt || nowIso,
+            updatedAt: now,
+          },
+          { merge: true }
+        );
+        return {
+          buyerId: String(ord.buyerId || ''),
+          carrier: finalCarrier,
+          waybill: finalWaybill,
+        };
+      });
+      if (result.buyerId) {
+        await createNotificationRecord(db, {
+          userId: result.buyerId,
+          category: 'orders',
+          title: `Colis arrivé à l'agence (${result.carrier})`,
+          body: `Commande ${orderId} · Bordereau ${result.waybill}. Confirmez « Retiré » après récupération.`,
+          linkRoute: 'profile',
+          targetId: orderId,
+        });
+      }
+      res.status(200).json({ ok: true, orderId, arrivedAtAgencyAt: nowIso });
       return;
     }
 
@@ -1441,8 +1760,11 @@ export default async function handler(req: any, res: any) {
       }
       const orderId = String(body.orderId || '').trim();
       const carrierName = String(body.carrierName || '').trim().slice(0, 80);
+      const courierName = String(body.courierName || '').trim().slice(0, 80);
+      const courierPhone = String(body.courierPhone || '').trim().slice(0, 32);
+      const waybillNumber = String(body.waybillNumber || '').trim().slice(0, 60);
+      const waybillPhotoUrl = String(body.waybillPhotoUrl || '').trim().slice(0, 500);
       const sealCode = String(body.sealCode || '').trim().slice(0, 40);
-      const departureWeightKg = Number(body.departureWeightKg ?? 0);
       if (!orderId) {
         res.status(400).json({ error: 'orderId requis.' });
         return;
@@ -1456,8 +1778,11 @@ export default async function handler(req: any, res: any) {
       await orderRef.set(
         {
           ...(carrierName ? { carrierName } : {}),
+          ...(courierName ? { courierName } : {}),
+          ...(courierPhone ? { courierPhone } : {}),
+          ...(waybillNumber ? { waybillNumber } : {}),
+          ...(waybillPhotoUrl ? { waybillPhotoUrl } : {}),
           ...(sealCode ? { sealCode } : {}),
-          ...(departureWeightKg > 0 ? { departureWeightKg } : {}),
           updatedAt: now,
         },
         { merge: true }
@@ -1466,7 +1791,7 @@ export default async function handler(req: any, res: any) {
       return;
     }
 
-    // Downward-only price reduction (#47)
+    // Downward-only price reduction (#47) — also scales wholesale tiers & sample price downward
     if (action === 'reduce_post_price') {
       if (session.role !== 'vendor' || session.vendorStatus !== 'approved') {
         res.status(403).json({ error: 'Action réservée aux vendeurs approuvés.' });
@@ -1480,19 +1805,49 @@ export default async function handler(req: any, res: any) {
         res.status(403).json({ error: 'Publication introuvable ou accès refusé.' });
         return;
       }
-      const oldPrice = Number(postSnap.data()?.priceFcfa ?? 0);
+      const postData = postSnap.data() as Record<string, unknown>;
+      const oldPrice = Number(postData.priceFcfa ?? 0);
       if (!canReducePostPrice(oldPrice, newPriceFcfa)) {
         res.status(400).json({
           error: `Modification refusée : le prix ne peut être ajusté qu’à la baisse (< ${oldPrice} FCFA et ≥ 500 FCFA).`,
         });
         return;
       }
-      await postRef.set({ priceFcfa: newPriceFcfa, updatedAt: now }, { merge: true });
-      res.status(200).json({ ok: true, postId, priceFcfa: newPriceFcfa });
+
+      const existingTiers = Array.isArray(postData.tiers)
+        ? (postData.tiers as Array<{ minQty: number; maxQty: number | null; unitPriceFcfa: number }>)
+        : [];
+      const updatedTiers = computeReducedTiers(existingTiers, oldPrice, newPriceFcfa);
+
+      const oldSamplePrice = Number(postData.samplePriceFcfa ?? 0);
+      const updatedSamplePrice =
+        oldSamplePrice > 0 && oldPrice > 0
+          ? Math.min(
+              oldSamplePrice,
+              Math.max(500, Math.round((oldSamplePrice * newPriceFcfa) / oldPrice))
+            )
+          : undefined;
+
+      await postRef.set(
+        {
+          priceFcfa: newPriceFcfa,
+          ...(existingTiers.length > 0 ? { tiers: updatedTiers } : {}),
+          ...(updatedSamplePrice !== undefined ? { samplePriceFcfa: updatedSamplePrice } : {}),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+      res.status(200).json({
+        ok: true,
+        postId,
+        priceFcfa: newPriceFcfa,
+        ...(existingTiers.length > 0 ? { tiers: updatedTiers } : {}),
+        ...(updatedSamplePrice !== undefined ? { samplePriceFcfa: updatedSamplePrice } : {}),
+      });
       return;
     }
 
-    // 14-day soft-delete tombstone (#47)
+    // 14-day soft-delete tombstone (#47) — irreversible
     if (action === 'soft_delete_post') {
       if (session.role !== 'vendor' || session.vendorStatus !== 'approved') {
         res.status(403).json({ error: 'Action réservée aux vendeurs approuvés.' });
@@ -1505,10 +1860,104 @@ export default async function handler(req: any, res: any) {
         res.status(403).json({ error: 'Publication introuvable ou accès refusé.' });
         return;
       }
+      const existingData = postSnap.data() as Record<string, unknown>;
+      if (existingData.deletedAt) {
+        res.status(200).json({
+          ok: true,
+          postId,
+          deletedAt: existingData.deletedAt,
+          tombstoneUntil: existingData.tombstoneUntil,
+        });
+        return;
+      }
       const deletedAt = new Date().toISOString();
       const tombstoneUntil = new Date(Date.now() + POST_TOMBSTONE_MS).toISOString();
-      await postRef.set({ deletedAt, tombstoneUntil, updatedAt: now }, { merge: true });
+      await postRef.set({ deletedAt, tombstoneUntil, isAvailable: false, updatedAt: now }, { merge: true });
       res.status(200).json({ ok: true, postId, deletedAt, tombstoneUntil });
+      return;
+    }
+
+    if (action === 'update_post_details') {
+      if (session.role !== 'vendor' || session.vendorStatus !== 'approved') {
+        res.status(403).json({ error: 'Action réservée aux vendeurs approuvés.' });
+        return;
+      }
+      const postId = String(body.postId || '').trim();
+      const description = String(body.description || '').trim().slice(0, 500);
+      if (description.length < 3) {
+        res.status(400).json({ error: 'Description requise (minimum 3 caractères).' });
+        return;
+      }
+      const postRef = db.collection('posts').doc(postId);
+      const postSnap = await postRef.get();
+      if (!postSnap.exists || postSnap.data()?.ownerId !== session.uid) {
+        res.status(403).json({ error: 'Publication introuvable ou accès refusé.' });
+        return;
+      }
+      const postData = postSnap.data() as Record<string, unknown>;
+      if (postData.deletedAt || postData.status === 'rejected') {
+        res.status(400).json({ error: 'Publication supprimée ou rejetée non modifiable.' });
+        return;
+      }
+      await postRef.set({ description, updatedAt: now }, { merge: true });
+      res.status(200).json({ ok: true, postId, description });
+      return;
+    }
+
+    if (action === 'toggle_post_availability') {
+      if (session.role !== 'vendor' || session.vendorStatus !== 'approved') {
+        res.status(403).json({ error: 'Action réservée aux vendeurs approuvés.' });
+        return;
+      }
+      const postId = String(body.postId || '').trim();
+      const isAvailable = Boolean(body.isAvailable);
+      const postRef = db.collection('posts').doc(postId);
+      const postSnap = await postRef.get();
+      if (!postSnap.exists || postSnap.data()?.ownerId !== session.uid) {
+        res.status(403).json({ error: 'Publication introuvable ou accès refusé.' });
+        return;
+      }
+      const postData = postSnap.data() as Record<string, unknown>;
+      if (postData.deletedAt || postData.status === 'rejected') {
+        res.status(400).json({ error: 'Publication supprimée ou rejetée non modifiable.' });
+        return;
+      }
+      await postRef.set({ isAvailable, updatedAt: now }, { merge: true });
+      res.status(200).json({ ok: true, postId, isAvailable });
+      return;
+    }
+
+    if (action === 'archive_post') {
+      if (session.role !== 'vendor' || session.vendorStatus !== 'approved') {
+        res.status(403).json({ error: 'Action réservée aux vendeurs approuvés.' });
+        return;
+      }
+      const postId = String(body.postId || '').trim();
+      const archived = Boolean(body.archived);
+      const postRef = db.collection('posts').doc(postId);
+      const postSnap = await postRef.get();
+      if (!postSnap.exists || postSnap.data()?.ownerId !== session.uid) {
+        res.status(403).json({ error: 'Publication introuvable ou accès refusé.' });
+        return;
+      }
+      const postData = postSnap.data() as Record<string, unknown>;
+      if (postData.deletedAt || postData.status === 'rejected') {
+        res.status(400).json({ error: 'Publication supprimée ou rejetée non modifiable.' });
+        return;
+      }
+      if (archived) {
+        const archivedAt = new Date().toISOString();
+        await postRef.set({ status: 'archived', archivedAt, updatedAt: now }, { merge: true });
+        res.status(200).json({ ok: true, postId, status: 'archived', archivedAt });
+      } else {
+        const shopSnap = session.shopId ? await db.collection('shops').doc(session.shopId).get() : null;
+        const nextStatus = shopSnap?.data()?.isCertified ? 'published' : 'pending';
+        await postRef.set(
+          { status: nextStatus, archivedAt: FieldValue.delete(), updatedAt: now },
+          { merge: true }
+        );
+        res.status(200).json({ ok: true, postId, status: nextStatus });
+      }
       return;
     }
 
@@ -1527,9 +1976,12 @@ export default async function handler(req: any, res: any) {
       const targetPostIds = Array.isArray(body.targetPostIds)
         ? body.targetPostIds.map((id) => String(id)).slice(0, 50)
         : [];
-      const expiresAt = String(
-        body.expiresAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
-      );
+      const rawExp = String(body.expiresAt || '');
+      const parsedExp = Date.parse(rawExp);
+      const expiresAt =
+        Number.isFinite(parsedExp) && parsedExp > Date.now()
+          ? new Date(parsedExp).toISOString()
+          : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
       if (title.length < 3) {
         res.status(400).json({ error: 'Titre de promotion requis.' });
         return;
@@ -1560,11 +2012,71 @@ export default async function handler(req: any, res: any) {
           : targetPostIds.map((pid) => db.collection('posts').doc(pid));
         const batch = db.batch();
         for (const ref of refs) {
-          batch.set(ref, { promoPercent: discountValue, updatedAt: now }, { merge: true });
+          batch.set(ref, { promoPercent: discountValue, promoExpiresAt: expiresAt, updatedAt: now }, { merge: true });
         }
         await batch.commit();
       }
 
+      res.status(200).json({ ok: true, promoId, expiresAt });
+      return;
+    }
+
+    if (action === 'deactivate_promo') {
+      if (session.role !== 'vendor' || session.vendorStatus !== 'approved' || !session.shopId) {
+        res.status(403).json({ error: 'Action réservée aux vendeurs approuvés.' });
+        return;
+      }
+      const promoId = String(body.promoId || '').trim();
+      const postId = String(body.postId || '').trim();
+      if (postId) {
+        const postRef = db.collection('posts').doc(postId);
+        const postSnap = await postRef.get();
+        if (!postSnap.exists || postSnap.data()?.ownerId !== session.uid) {
+          res.status(403).json({ error: 'Publication introuvable ou accès refusé.' });
+          return;
+        }
+        await postRef.set(
+          { promoPercent: FieldValue.delete(), promoExpiresAt: FieldValue.delete(), updatedAt: now },
+          { merge: true }
+        );
+        res.status(200).json({ ok: true, postId });
+        return;
+      }
+      if (!promoId) {
+        res.status(400).json({ error: 'promoId requis.' });
+        return;
+      }
+      const promoRef = db.collection('promos').doc(promoId);
+      const promoSnap = await promoRef.get();
+      if (!promoSnap.exists || promoSnap.data()?.ownerId !== session.uid) {
+        res.status(403).json({ error: 'Promotion introuvable ou accès refusé.' });
+        return;
+      }
+      const promoData = promoSnap.data() as Record<string, unknown>;
+      await promoRef.set({ active: false, updatedAt: now }, { merge: true });
+
+      const targetScope = promoData.targetScope === 'selected' ? 'selected' : 'all';
+      const targetPostIds = Array.isArray(promoData.targetPostIds)
+        ? promoData.targetPostIds.map((id) => String(id))
+        : [];
+      const postsQuery =
+        targetScope === 'all'
+          ? await db.collection('posts').where('shopId', '==', session.shopId).limit(40).get()
+          : null;
+      const refs = postsQuery
+        ? postsQuery.docs.map((d) => d.ref)
+        : targetPostIds.map((pid) => db.collection('posts').doc(pid));
+      if (refs.length > 0) {
+        const batch = db.batch();
+        for (const ref of refs) {
+          batch.set(
+            ref,
+            { promoPercent: FieldValue.delete(), promoExpiresAt: FieldValue.delete(), updatedAt: now },
+            { merge: true }
+          );
+        }
+        await batch.commit();
+      }
       res.status(200).json({ ok: true, promoId });
       return;
     }
@@ -1587,6 +2099,29 @@ export default async function handler(req: any, res: any) {
           : body.paymentMethod === 'orange_money'
             ? 'orange_money'
             : 'mtn_momo';
+      const paymentMode = getPaymentMode();
+      const simulateMobileSuccess = paymentMode === 'live' ? false : body.simulateMobileSuccess !== false;
+      if (paymentMode === 'live' && paymentMethod !== 'wallet') {
+        res.status(400).json({
+          error: 'En mode LIVE, l’abonnement Premium Mobile Money est activé uniquement après confirmation du paiement.',
+          awaitingPayment: true,
+        });
+        return;
+      }
+      if (paymentMethod !== 'wallet' && !simulateMobileSuccess) {
+        res.status(402).json({ error: 'Paiement Mobile Money refusé lors de la souscription Premium.' });
+        return;
+      }
+
+      const expDate = new Date();
+      if (plan === 'annual') {
+        expDate.setFullYear(expDate.getFullYear() + 1);
+      } else if (plan === 'semiannual') {
+        expDate.setMonth(expDate.getMonth() + 6);
+      } else {
+        expDate.setMonth(expDate.getMonth() + 1);
+      }
+      const premiumUntil = expDate.toISOString();
 
       await db.runTransaction(async (tx) => {
         if (paymentMethod === 'wallet') {
@@ -1612,18 +2147,18 @@ export default async function handler(req: any, res: any) {
           methodLabel: `Boutique Premium ${plan} (${paymentMethod})`,
           referenceId: session.shopId,
           status: 'completed',
-          isSimulated: true,
+          isSimulated: paymentMode !== 'live',
           createdAt: now,
         });
 
         tx.set(
           db.collection('shops').doc(session.shopId!),
-          { isPremium: true, premiumPlan: plan, updatedAt: now },
+          { isPremium: true, premiumPlan: plan, premiumUntil, updatedAt: now },
           { merge: true }
         );
       });
 
-      res.status(200).json({ ok: true, isPremium: true, plan });
+      res.status(200).json({ ok: true, isPremium: true, plan, premiumUntil });
       return;
     }
 
@@ -1651,11 +2186,22 @@ export default async function handler(req: any, res: any) {
       if (Array.isArray(body.partnerCarriers)) {
         updates.partnerCarriers = body.partnerCarriers.map((c) => String(c).slice(0, 60)).slice(0, 10);
       }
-      if (Array.isArray(body.staffMembers)) {
-        updates.staffMembers = body.staffMembers.slice(0, 10);
-      }
       if (typeof body.waybillPinRequired === 'boolean') {
         updates.waybillPinRequired = body.waybillPinRequired;
+      }
+      if (
+        typeof body.shopLat === 'number' &&
+        typeof body.shopLng === 'number' &&
+        Number.isFinite(body.shopLat) &&
+        Number.isFinite(body.shopLng) &&
+        body.shopLat >= -90 &&
+        body.shopLat <= 90 &&
+        body.shopLng >= -180 &&
+        body.shopLng <= 180
+      ) {
+        updates.shopLat = Number(body.shopLat.toFixed(6));
+        updates.shopLng = Number(body.shopLng.toFixed(6));
+        updates.gpsUpdatedAt = now.toDate().toISOString();
       }
 
       await db.collection('shops').doc(session.shopId).set(updates, { merge: true });

@@ -1,22 +1,51 @@
 import type {
   DisputeRecord,
   FeedPost,
+  LanguageCode,
   LocalCartPreviewItem,
   MarketplaceCategory,
   MarketSortOption,
   OrderRecord,
   PaymentMethod,
+  PlatformSettings,
   ShippingCarrierId,
   ShopProfile,
   VendorCartGroup,
 } from '../types/dropp';
+import { getUnitPriceForQty } from './formatters';
 
-export const REFERRAL_BONUS_FCFA = 5000;
-export const REFERRAL_FIRST_ORDER_DISCOUNT_PERCENT = 5;
+export const REFERRAL_BONUS_FCFA = 1000;
+export const REFERRAL_FIRST_ORDER_DISCOUNT_PERCENT = 2;
+export const REFERRAL_MIN_ORDER_SUBTOTAL_FCFA = 50000;
 export const DEFAULT_COMMISSION_PERCENT = 5;
+export const CERTIFIED_COMMISSION_PERCENT = 3.5;
+export const PREMIUM_COMMISSION_PERCENT = 2;
 export const DISPUTE_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const POST_TOMBSTONE_MS = 14 * 24 * 60 * 60 * 1000;
 export const MAX_COMPARATOR_ITEMS = 3;
+
+export function isShopPremiumActive(
+  shop: Pick<ShopProfile, 'isPremium' | 'premiumUntil'> | null | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!shop?.isPremium) return false;
+  if (!shop.premiumUntil) return true;
+  const expMs = Date.parse(shop.premiumUntil);
+  return Number.isFinite(expMs) && expMs > nowMs;
+}
+
+export function resolveShopCommissionPercent(
+  shop: Pick<ShopProfile, 'isCertified' | 'isPremium' | 'premiumUntil'> | null | undefined,
+  settings?: Pick<PlatformSettings, 'commissionPercent' | 'certifiedCommissionPercent' | 'premiumCommissionPercent'> | null,
+  nowMs: number = Date.now()
+): number {
+  const standardRate = settings?.commissionPercent ?? DEFAULT_COMMISSION_PERCENT;
+  const certifiedRate = settings?.certifiedCommissionPercent ?? CERTIFIED_COMMISSION_PERCENT;
+  const premiumRate = settings?.premiumCommissionPercent ?? PREMIUM_COMMISSION_PERCENT;
+  if (isShopPremiumActive(shop, nowMs)) return premiumRate;
+  if (shop?.isCertified) return certifiedRate;
+  return standardRate;
+}
 
 export function computeCommissionSplit(
   subtotalFcfa: number,
@@ -44,7 +73,7 @@ export function computeReferralDiscountFcfa(
   referredByCode?: string,
   hasCompletedFirstOrder?: boolean
 ): number {
-  if (subtotalFcfa <= 0) return 0;
+  if (subtotalFcfa < REFERRAL_MIN_ORDER_SUBTOTAL_FCFA) return 0;
   if (!referredByCode || !referredByCode.trim().toUpperCase().startsWith('DROPP-')) return 0;
   if (hasCompletedFirstOrder) return 0;
   return Math.round((subtotalFcfa * REFERRAL_FIRST_ORDER_DISCOUNT_PERCENT) / 100);
@@ -55,6 +84,48 @@ export function canReducePostPrice(oldPriceFcfa: number, newPriceFcfa: number): 
   const oldP = Math.round(oldPriceFcfa);
   const newP = Math.round(newPriceFcfa);
   return newP >= 500 && newP < oldP;
+}
+
+export function computeReducedTiers(
+  tiers: Array<{ minQty: number; maxQty: number | null; unitPriceFcfa: number }> | undefined,
+  oldPriceFcfa: number,
+  newPriceFcfa: number
+): Array<{ minQty: number; maxQty: number | null; unitPriceFcfa: number }> {
+  if (!Array.isArray(tiers) || tiers.length === 0) return [];
+  const safeOld = Math.max(500, Math.round(oldPriceFcfa));
+  const safeNew = Math.max(500, Math.round(newPriceFcfa));
+  if (safeNew >= safeOld) {
+    return tiers.map((t) => ({ ...t }));
+  }
+  const ratio = safeNew / safeOld;
+  const sorted = [...tiers].sort((a, b) => a.minQty - b.minQty);
+  let prevPrice = Number.POSITIVE_INFINITY;
+  return sorted.map((tier, idx) => {
+    const oldTierPrice = Math.max(500, Math.round(Number(tier.unitPriceFcfa || safeOld)));
+    const scaled =
+      idx === 0 && oldTierPrice === safeOld
+        ? safeNew
+        : Math.max(500, Math.round(oldTierPrice * ratio));
+    const capped = Math.min(oldTierPrice, scaled, prevPrice);
+    const finalPrice = Math.max(500, capped);
+    prevPrice = finalPrice;
+    return {
+      minQty: tier.minQty,
+      maxQty: tier.maxQty ?? null,
+      unitPriceFcfa: finalPrice,
+    };
+  });
+}
+
+export function isShopStoryActive(
+  shop: Pick<ShopProfile, 'hasActiveStory' | 'storyPreviewText' | 'storyMediaUrl' | 'storyExpiresAt'> | null | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!shop?.hasActiveStory) return false;
+  if (!shop.storyPreviewText && !shop.storyMediaUrl) return false;
+  if (!shop.storyExpiresAt) return false;
+  const expiresMs = Date.parse(shop.storyExpiresAt);
+  return Number.isFinite(expiresMs) && expiresMs > nowMs;
 }
 
 export function isPostDeleted(
@@ -79,13 +150,123 @@ export function isPostInTombstoneWindow(
   return nowMs - deletedMs <= POST_TOMBSTONE_MS;
 }
 
+export function isPostPromoActive(
+  post: Pick<FeedPost, 'promoPercent' | 'promoExpiresAt'> | null | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!post?.promoPercent || post.promoPercent <= 0) return false;
+  if (!post.promoExpiresAt) return true;
+  const expMs = Date.parse(post.promoExpiresAt);
+  return Number.isFinite(expMs) && expMs > nowMs;
+}
+
+export function getEffectivePromoPercent(
+  post: Pick<FeedPost, 'promoPercent' | 'promoExpiresAt'> | null | undefined,
+  nowMs: number = Date.now()
+): number {
+  if (!isPostPromoActive(post, nowMs)) return 0;
+  return Math.min(90, Math.max(0, Math.round(Number(post?.promoPercent || 0))));
+}
+
+export function applyPromoDiscountFcfa(unitPriceFcfa: number, promoPercent: number): number {
+  const safePrice = Math.max(0, Math.round(unitPriceFcfa));
+  if (safePrice === 0 || promoPercent <= 0) return safePrice;
+  const pct = Math.min(90, Math.max(0, promoPercent));
+  return Math.max(1, Math.round(safePrice * (1 - pct / 100)));
+}
+
+export function formatPromoCountdown(
+  expiresAt: string | undefined,
+  lang: LanguageCode = 'fr',
+  nowMs: number = Date.now()
+): string | null {
+  if (!expiresAt) return null;
+  const diffMs = Date.parse(expiresAt) - nowMs;
+  if (!Number.isFinite(diffMs) || diffMs <= 0) {
+    return lang === 'en' ? 'Expired' : 'Expirée';
+  }
+  const totalMin = Math.floor(diffMs / 60000);
+  const days = Math.floor(totalMin / (60 * 24));
+  const hours = Math.floor((totalMin % (60 * 24)) / 60);
+  const mins = totalMin % 60;
+  if (days > 0) {
+    return lang === 'en' ? `${days}d ${hours}h` : `${days}j ${hours}h`;
+  }
+  if (hours > 0) {
+    return `${hours}h ${String(mins).padStart(2, '0')}m`;
+  }
+  return `${Math.max(1, mins)} min`;
+}
+
+export function isPostOrderable(
+  post: Pick<FeedPost, 'status' | 'deletedAt' | 'tombstoneUntil' | 'isAvailable'> | null | undefined
+): boolean {
+  if (!post) return false;
+  if (post.status !== 'published') return false;
+  if (isPostDeleted(post)) return false;
+  if (post.isAvailable === false) return false;
+  return true;
+}
+
+export function computePostEffectiveUnitPrice(
+  post: Pick<FeedPost, 'tiers' | 'priceFcfa' | 'samplePriceFcfa' | 'promoPercent' | 'promoExpiresAt'>,
+  variantDeltaFcfa: number,
+  combinedPostQty: number,
+  isSample: boolean,
+  nowMs: number = Date.now()
+): number {
+  if (isSample) {
+    return Math.max(0, Math.round((post.samplePriceFcfa ?? post.priceFcfa) + variantDeltaFcfa));
+  }
+  const baseTieredPrice = getUnitPriceForQty(
+    Array.isArray(post.tiers) ? post.tiers : [],
+    Math.max(1, combinedPostQty),
+    post.priceFcfa,
+    variantDeltaFcfa
+  );
+  const promoPct = getEffectivePromoPercent(post, nowMs);
+  return promoPct > 0 ? applyPromoDiscountFcfa(baseTieredPrice, promoPct) : baseTieredPrice;
+}
+
+export function recalculateCartPostTiers(
+  items: LocalCartPreviewItem[],
+  posts: FeedPost[],
+  nowMs: number = Date.now()
+): LocalCartPreviewItem[] {
+  if (posts.length === 0 || items.length === 0) return items;
+  const postMap = new Map<string, FeedPost>();
+  for (const p of posts) {
+    postMap.set(p.postId, p);
+  }
+  const qtyByPostId = new Map<string, number>();
+  for (const item of items) {
+    if (item.isSample || item.acceptedOfferId) continue;
+    qtyByPostId.set(item.postId, (qtyByPostId.get(item.postId) || 0) + Math.max(0, item.qty));
+  }
+  return items.map((item) => {
+    if (item.acceptedOfferId) return item;
+    const post = postMap.get(item.postId);
+    if (!post) return item;
+    const variant = post.variants?.find((v) => v.id === item.variantId);
+    const delta = variant?.priceDeltaFcfa || 0;
+    const combinedQty = item.isSample ? 1 : qtyByPostId.get(item.postId) || item.qty;
+    const unitPriceFcfa = computePostEffectiveUnitPrice(
+      post,
+      delta,
+      combinedQty,
+      Boolean(item.isSample),
+      nowMs
+    );
+    return { ...item, unitPriceFcfa };
+  });
+}
+
 /**
- * Tiered Cameroon shipping rules with optional carrier & weight support:
+ * Tiered Cameroon shipping rules (weight-free):
  * - Retrait dépôt (warehouse pickup): 0 FCFA
- * - Free shipping from 150 000 FCFA subtotal per vendor (standard carrier/courier)
- * - Same city (Douala->Douala or Yaounde->Yaounde): 1 500 FCFA (< 50 000) or 2 000 FCFA (>= 50 000)
+ * - Free shipping from 150 000 FCFA subtotal per vendor
+ * - Same city (Douala->Douala or Yaoundé->Yaoundé): 1 500 FCFA (< 50 000) or 2 000 FCFA (>= 50 000)
  * - Inter-city / other cities: 2 500 FCFA (< 50 000) or 3 500 FCFA (>= 50 000)
- * - Weight surcharge (+500 FCFA per 15 kg block above 15 kg) when weightKg is supplied
  */
 export function calculateVendorShippingFcfa(
   subtotalFcfa: number,
@@ -93,40 +274,48 @@ export function calculateVendorShippingFcfa(
   deliveryCity: string,
   options?: {
     carrierId?: ShippingCarrierId;
-    weightKg?: number;
   }
 ): number {
   if (subtotalFcfa <= 0) return 0;
   if (options?.carrierId === 'retrait_depot') return 0;
-
-  const weightKg = Math.max(0, Number(options?.weightKg || 0));
-  const weightSurcharge = weightKg > 15 ? Math.ceil((weightKg - 15) / 15) * 500 : 0;
-
-  if (subtotalFcfa >= 150000 && weightSurcharge === 0) return 0;
+  if (subtotalFcfa >= 150000) return 0;
 
   const sameCity =
     shopCity.trim().toLowerCase() === deliveryCity.trim().toLowerCase();
 
-  let baseFee: number;
   if (options?.carrierId === 'finexs' || options?.carrierId === 'danay' || options?.carrierId === 'touristique') {
-    baseFee = sameCity ? 2000 : subtotalFcfa >= 50000 ? 3500 : 2500;
-  } else if (sameCity) {
-    baseFee = subtotalFcfa >= 50000 ? 2000 : 1500;
-  } else {
-    baseFee = subtotalFcfa >= 50000 ? 3500 : 2500;
+    return sameCity ? 2000 : subtotalFcfa >= 50000 ? 3500 : 2500;
   }
+  if (sameCity) {
+    return subtotalFcfa >= 50000 ? 2000 : 1500;
+  }
+  return subtotalFcfa >= 50000 ? 3500 : 2500;
+}
 
-  return (subtotalFcfa >= 150000 ? 0 : baseFee) + weightSurcharge;
+export function resolveOrderDeliveryMode(
+  carrierId: ShippingCarrierId | string | undefined,
+  shopCity: string,
+  deliveryCity: string
+): 'pickup' | 'intra_city' | 'inter_city' {
+  if (carrierId === 'retrait_depot') return 'pickup';
+  if (carrierId === 'finexs' || carrierId === 'danay' || carrierId === 'touristique') {
+    return 'inter_city';
+  }
+  const sameCity = shopCity.trim().toLowerCase() === deliveryCity.trim().toLowerCase();
+  return sameCity ? 'intra_city' : 'inter_city';
 }
 
 export function groupCartByVendor(
   items: LocalCartPreviewItem[],
   shops: ShopProfile[],
   deliveryCity: string,
-  carrierMap?: Record<string, ShippingCarrierId>
+  carrierMap?: Record<string, ShippingCarrierId>,
+  posts?: FeedPost[],
+  nowMs: number = Date.now()
 ): VendorCartGroup[] {
+  const pricedItems = posts && posts.length > 0 ? recalculateCartPostTiers(items, posts, nowMs) : items;
   const map = new Map<string, LocalCartPreviewItem[]>();
-  for (const item of items) {
+  for (const item of pricedItems) {
     const list = map.get(item.shopId) || [];
     list.push(item);
     map.set(item.shopId, list);
@@ -141,16 +330,12 @@ export function groupCartByVendor(
       (sum, item) => sum + item.unitPriceFcfa * item.qty,
       0
     );
-    const totalWeightKg = vendorItems.reduce(
-      (sum, item) => sum + (item.weightKg || 0) * item.qty,
-      0
-    );
     const carrierId = carrierMap?.[shopId];
     const shippingFeeFcfa = calculateVendorShippingFcfa(
       subtotalFcfa,
       shopCity,
       deliveryCity,
-      carrierId || totalWeightKg > 0 ? { carrierId, weightKg: totalWeightKg } : undefined
+      carrierId ? { carrierId } : undefined
     );
     groups.push({
       shopId,
@@ -300,8 +485,16 @@ export function processMultiVendorCheckout(input: CheckoutInput): CheckoutResult
   };
 }
 
-export function canBuyerCancelOrder(order: OrderRecord): boolean {
-  return order.status === 'pending' || order.status === 'awaiting_payment';
+export function canBuyerCancelOrder(order: OrderRecord, posts?: FeedPost[]): boolean {
+  if (order.status !== 'pending' && order.status !== 'awaiting_payment') return false;
+  if (posts && posts.length > 0) {
+    const hasDeletedPost = order.items.some((item) => {
+      const p = posts.find((post) => post.postId === item.postId);
+      return p ? isPostDeleted(p) : false;
+    });
+    if (hasDeletedPost) return false;
+  }
+  return true;
 }
 
 export function canBuyerDisputeOrder(
@@ -360,12 +553,68 @@ export function qualifiesForReferralReward(params: {
   referredByCode?: string;
   hasCompletedFirstOrder?: boolean;
   orderStatus: OrderRecord['status'];
+  subtotalFcfa?: number;
 }): boolean {
+  const subtotalOk =
+    params.subtotalFcfa === undefined || params.subtotalFcfa >= REFERRAL_MIN_ORDER_SUBTOTAL_FCFA;
   return (
     Boolean(params.referredByCode && params.referredByCode.startsWith('DROPP-')) &&
     !params.hasCompletedFirstOrder &&
-    params.orderStatus === 'delivered'
+    params.orderStatus === 'delivered' &&
+    subtotalOk
   );
+}
+
+export function getOrderTimelineStepIndex(
+  order: Pick<
+    OrderRecord,
+    | 'status'
+    | 'escrowStatus'
+    | 'confirmedAt'
+    | 'shippedAt'
+    | 'arrivedAtAgencyAt'
+    | 'proofValidatedAt'
+    | 'buyerReceivedAt'
+    | 'deliveredAt'
+    | 'escrowReleasedAt'
+  >
+): number {
+  if (order.status === 'cancelled') return -1;
+  if (order.escrowStatus === 'released' || Boolean(order.escrowReleasedAt)) return 5;
+  if (Boolean(order.buyerReceivedAt) || Boolean(order.proofValidatedAt)) return 4;
+  if (Boolean(order.arrivedAtAgencyAt) || order.status === 'delivered') return 3;
+  if (Boolean(order.shippedAt) || order.status === 'delivering') return 2;
+  if (Boolean(order.confirmedAt) || order.status === 'confirmed') return 1;
+  if (order.status === 'awaiting_payment') return -1;
+  return 0;
+}
+
+export function isOrderEligibleForAutoEscrow(
+  order: Pick<
+    OrderRecord,
+    | 'status'
+    | 'escrowStatus'
+    | 'disputeId'
+    | 'proofValidatedAt'
+    | 'arrivedAtAgencyAt'
+    | 'waybillNumber'
+    | 'sealCode'
+  >,
+  autoEscrowHours: number = 48,
+  nowMs: number = Date.now()
+): boolean {
+  if (order.escrowStatus !== 'held') return false;
+  if (order.status === 'cancelled' || order.status === 'awaiting_payment') return false;
+  if (order.disputeId) return false;
+
+  const proofIso =
+    order.proofValidatedAt ||
+    (order.arrivedAtAgencyAt && (order.waybillNumber || order.sealCode) ? order.arrivedAtAgencyAt : undefined);
+  if (!proofIso) return false;
+  const proofMs = Date.parse(proofIso);
+  if (!Number.isFinite(proofMs)) return false;
+  const thresholdMs = Math.max(12, autoEscrowHours) * 60 * 60 * 1000;
+  return nowMs - proofMs >= thresholdMs;
 }
 
 export interface MarketFilterParams {

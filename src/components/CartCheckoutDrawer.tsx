@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { DroppDictionary } from '../i18n/translations';
 import type {
+  FeedPost,
   LocalCartPreviewItem,
   PaymentMethod,
   ShippingCarrierId,
@@ -22,7 +23,13 @@ import type {
   UserSession,
 } from '../types/dropp';
 import { formatFcfa } from '../utils/formatters';
-import { computeReferralDiscountFcfa, groupCartByVendor } from '../utils/commerce';
+import {
+  computeReferralDiscountFcfa,
+  groupCartByVendor,
+  isPostDeleted,
+  isPostInTombstoneWindow,
+  isPostOrderable,
+} from '../utils/commerce';
 import { canBuy } from '../utils/permissions';
 
 const CARRIER_OPTIONS: Array<{ id: ShippingCarrierId; label: string }> = [
@@ -37,7 +44,9 @@ interface CartCheckoutDrawerProps {
   t: DroppDictionary;
   cartItems: LocalCartPreviewItem[];
   shops: ShopProfile[];
+  posts?: FeedPost[];
   session: UserSession | null;
+  paymentMode?: 'sandbox' | 'live';
   isOnline: boolean;
   onRequireAuth: () => void;
   onUpdateQty: (postId: string, variantId: string, nextQty: number) => void;
@@ -49,12 +58,13 @@ interface CartCheckoutDrawerProps {
     deliveryNeighborhood: string;
     deliveryPhone: string;
     carrierMap?: Record<string, ShippingCarrierId>;
-  }) => Promise<{ ok: boolean; reason?: string; globalOrderId?: string }>;
+  }) => Promise<{ ok: boolean; awaitingPayment?: boolean; reason?: string; globalOrderId?: string }>;
   onInitiateMoMoGateway?: (payload: {
     method: 'mtn_momo' | 'orange_money';
     phone: string;
-    amountFcfa: number;
+    amountFcfa?: number;
     orderRef?: string;
+    purpose?: 'order' | 'wallet_deposit' | 'premium';
   }) => Promise<{
     ok: boolean;
     mode?: 'live' | 'sandbox';
@@ -73,7 +83,9 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   t,
   cartItems,
   shops,
+  posts = [],
   session,
+  paymentMode = 'sandbox',
   isOnline,
   onRequireAuth,
   onUpdateQty,
@@ -89,7 +101,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   const [deliveryNeighborhood, setDeliveryNeighborhood] = useState(
     defaultHub?.neighborhood || session?.neighborhood || 'Akwa'
   );
-  const [deliveryPhone, setDeliveryPhone] = useState(defaultMoMo?.phone || '677102030');
+  const [deliveryPhone, setDeliveryPhone] = useState(defaultMoMo?.phone || '');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
     defaultMoMo?.provider || 'mtn_momo'
   );
@@ -102,13 +114,45 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     paymentUrl?: string;
     message?: string;
   } | null>(null);
+  const [livePending, setLivePending] = useState(false);
   const [checkoutDone, setCheckoutDone] = useState(false);
   const [attemptSeed, setAttemptSeed] = useState(() => `chk-${Date.now()}`);
 
   const groups = useMemo(
-    () => groupCartByVendor(cartItems, shops, deliveryCity, carrierMap),
-    [cartItems, shops, deliveryCity, carrierMap]
+    () => groupCartByVendor(cartItems, shops, deliveryCity, carrierMap, posts),
+    [cartItems, shops, deliveryCity, carrierMap, posts]
   );
+
+  const itemValidation = useMemo(() => {
+    const qtyByPostId = new Map<string, number>();
+    for (const item of cartItems) {
+      if (item.isSample || item.acceptedOfferId) continue;
+      qtyByPostId.set(item.postId, (qtyByPostId.get(item.postId) || 0) + Math.max(0, item.qty));
+    }
+    let hasBlockedItems = false;
+    let hasBelowMoq = false;
+    const statusByKey = new Map<
+      string,
+      { deleted: boolean; unavailable: boolean; belowMoq: boolean; minMoq: number }
+    >();
+    for (const item of cartItems) {
+      const key = `${item.postId}-${item.variantId}`;
+      if (item.acceptedOfferId) {
+        statusByKey.set(key, { deleted: false, unavailable: false, belowMoq: false, minMoq: 1 });
+        continue;
+      }
+      const post = posts.find((p) => p.postId === item.postId);
+      const deleted = Boolean(post && (isPostDeleted(post) || isPostInTombstoneWindow(post)));
+      const unavailable = Boolean(post && !deleted && !isPostOrderable(post));
+      if (deleted || unavailable) hasBlockedItems = true;
+      const minMoq = item.isSample ? 1 : Math.max(1, item.moq || post?.moq || 1);
+      const combinedQty = item.isSample ? item.qty : qtyByPostId.get(item.postId) || item.qty;
+      const belowMoq = !item.isSample && combinedQty < minMoq;
+      if (belowMoq) hasBelowMoq = true;
+      statusByKey.set(key, { deleted, unavailable, belowMoq, minMoq });
+    }
+    return { hasBlockedItems, hasBelowMoq, statusByKey };
+  }, [cartItems, posts]);
 
   const subtotalSum = useMemo(
     () => groups.reduce((sum, g) => sum + g.subtotalFcfa, 0),
@@ -144,36 +188,67 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       setErrorMsg(t.errors.suspendedBlocked);
       return;
     }
+    if (itemValidation.hasBlockedItems) {
+      setErrorMsg('Retirez les produits supprimés ou indisponibles avant de commander.');
+      return;
+    }
+    if (itemValidation.hasBelowMoq) {
+      setErrorMsg('Certains lots sont en dessous de la quantité minimale (MOQ).');
+      return;
+    }
     if (isProcessing) return;
 
     setIsProcessing(true);
     try {
-      if (paymentMethod !== 'wallet' && simulateSuccess && onInitiateMoMoGateway) {
-        const gw = await onInitiateMoMoGateway({
-          method: paymentMethod,
-          phone: deliveryPhone.trim(),
-          amountFcfa: grandTotal,
-          orderRef: attemptSeed,
-        });
-        if (gw.ok && (gw.ussdPrompt || gw.paymentUrl || gw.message)) {
-          setGatewayHint({
-            ussdPrompt: gw.ussdPrompt,
-            paymentUrl: gw.paymentUrl,
-            message: gw.message,
-          });
-        }
-      }
-
+      const effectiveSim = paymentMode === 'live' ? false : simulateSuccess;
       const result = await onCheckout({
         idempotencyKey: attemptSeed,
         paymentMethod,
-        simulateMobileSuccess: simulateSuccess,
+        simulateMobileSuccess: effectiveSim,
         deliveryCity,
         deliveryNeighborhood,
         deliveryPhone,
         carrierMap,
       });
       if (result.ok) {
+        if (paymentMode === 'live' && paymentMethod !== 'wallet' && result.awaitingPayment && onInitiateMoMoGateway) {
+          const gw = await onInitiateMoMoGateway({
+            purpose: 'order',
+            method: paymentMethod,
+            phone: deliveryPhone.trim(),
+            amountFcfa: grandTotal,
+            orderRef: result.globalOrderId || attemptSeed,
+          });
+          if (!gw.ok) {
+            setErrorMsg(gw.error || t.cart.errMobileFailed);
+            return;
+          }
+          setGatewayHint({
+            ussdPrompt: gw.ussdPrompt,
+            paymentUrl: gw.paymentUrl,
+            message: gw.message,
+          });
+          setLivePending(true);
+          setCheckoutDone(true);
+          return;
+        }
+        if (paymentMode === 'sandbox' && paymentMethod !== 'wallet' && effectiveSim && onInitiateMoMoGateway) {
+          const gw = await onInitiateMoMoGateway({
+            purpose: 'order',
+            method: paymentMethod,
+            phone: deliveryPhone.trim(),
+            amountFcfa: grandTotal,
+            orderRef: result.globalOrderId || attemptSeed,
+          });
+          if (gw.ok && (gw.ussdPrompt || gw.paymentUrl || gw.message)) {
+            setGatewayHint({
+              ussdPrompt: gw.ussdPrompt,
+              paymentUrl: gw.paymentUrl,
+              message: gw.message,
+            });
+          }
+        }
+        setLivePending(false);
         setCheckoutDone(true);
       } else {
         setAttemptSeed(`chk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`);
@@ -222,20 +297,38 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {paymentMode === 'sandbox' && (
+            <div className="p-2.5 rounded-xl bg-[#F5A524]/15 border border-[#F5A524]/40 text-xs font-semibold text-[#9A5B00] dark:text-[#FCD34D]">
+              {t.cart.testModeBanner}
+            </div>
+          )}
+
           {checkoutDone ? (
             <div className="py-10 text-center space-y-4">
               <CheckCircle2 className="w-12 h-12 text-[#FF5A1F] mx-auto" aria-hidden="true" />
-              <h3 className="text-lg font-bold text-[var(--dropp-text)]">{t.cart.successTitle}</h3>
+              <h3 className="text-lg font-bold text-[var(--dropp-text)]">
+                {livePending ? t.cart.livePaymentPendingTitle : t.cart.successTitle}
+              </h3>
               <p className="text-xs text-[var(--dropp-muted)] max-w-sm mx-auto leading-relaxed">
-                {t.cart.successDesc}
+                {livePending ? t.cart.livePaymentPendingDesc : t.cart.successDesc}
               </p>
-              {gatewayHint && (gatewayHint.ussdPrompt || gatewayHint.message) && (
-                <div className="p-3 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-xs text-left max-w-sm mx-auto space-y-1">
+              {gatewayHint && (gatewayHint.ussdPrompt || gatewayHint.message || gatewayHint.paymentUrl) && (
+                <div className="p-3 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-xs text-left max-w-sm mx-auto space-y-2">
                   {gatewayHint.message && (
                     <p className="font-semibold text-[var(--dropp-text)]">{gatewayHint.message}</p>
                   )}
                   {gatewayHint.ussdPrompt && (
                     <p className="text-[var(--dropp-accent)] font-mono">{gatewayHint.ussdPrompt}</p>
+                  )}
+                  {gatewayHint.paymentUrl && (
+                    <a
+                      href={gatewayHint.paymentUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-[40px] px-4 rounded-xl bg-[#FF5A1F] text-white font-bold items-center justify-center"
+                    >
+                      {t.cart.openPaymentLink}
+                    </a>
                   )}
                 </div>
               )}
@@ -270,7 +363,9 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     </div>
 
                     <div className="space-y-3">
-                      {group.items.map((item) => (
+                      {group.items.map((item) => {
+                        const itemState = itemValidation.statusByKey.get(`${item.postId}-${item.variantId}`);
+                        return (
                         <div key={`${item.postId}-${item.variantId}`} className="flex gap-3">
                           <img
                             src={item.posterUrl}
@@ -282,8 +377,23 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                             <div className="text-xs font-semibold text-[var(--dropp-text)] line-clamp-1">
                               {item.title}
                             </div>
-                            <div className="text-[11px] text-[var(--dropp-muted)] mt-0.5">
-                              {item.variantLabel}
+                            <div className="text-[11px] text-[var(--dropp-muted)] mt-0.5 flex flex-wrap items-center gap-1.5">
+                              <span>{item.variantLabel}</span>
+                              {itemState?.deleted && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#E5484D]/15 text-[#FCA5A5] font-semibold text-[10px]">
+                                  {t.vendor.deletedTombstone}
+                                </span>
+                              )}
+                              {itemState?.unavailable && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 font-semibold text-[10px]">
+                                  {t.vendor.unavailableBadge}
+                                </span>
+                              )}
+                              {itemState?.belowMoq && !itemState.deleted && !itemState.unavailable && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 font-semibold text-[10px]">
+                                  MOQ min {itemState.minMoq}
+                                </span>
+                              )}
                             </div>
                             <div className="mt-2 flex items-center justify-between gap-2">
                               <span className="text-xs font-bold text-[var(--dropp-accent)] tabular-nums">
@@ -325,7 +435,8 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                             </div>
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
 
                     {/* Carrier choice per vendor */}
@@ -485,7 +596,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   ))}
                 </div>
 
-                {paymentMethod !== 'wallet' && (
+                {paymentMethod !== 'wallet' && paymentMode === 'sandbox' && (
                   <div className="p-3 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-2">
                     <div className="text-[11px] font-medium text-[var(--dropp-muted)]">
                       {t.cart.simulatedOutcomeLabel}
@@ -548,7 +659,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
             <button
               type="button"
               onClick={handlePay}
-              disabled={isProcessing}
+              disabled={isProcessing || itemValidation.hasBlockedItems || itemValidation.hasBelowMoq}
               className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
             >
               <ShieldCheck className="w-4 h-4" aria-hidden="true" />

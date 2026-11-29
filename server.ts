@@ -4,7 +4,6 @@ import dotenv from 'dotenv';
 import healthHandler from './api/health.js';
 import sessionHandler from './api/me/session.js';
 import cloudinarySignHandler from './api/cloudinary/sign.js';
-import bootstrapDisabledHandler from './api/auth/bootstrap-accounts.js';
 import adminOverviewHandler from './api/admin/overview.js';
 import adminActionHandler from './api/admin/action.js';
 import commerceActionHandler from './api/commerce/action.js';
@@ -17,14 +16,17 @@ dotenv.config();
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '10mb' }));
+  app.use(
+    express.json({
+      limit: '10mb',
+      verify: (req: any, _res, buf) => {
+        req.rawBody = buf;
+      },
+    })
+  );
 
   app.all('/api/health', (req, res) => {
     void healthHandler(req, res);
-  });
-
-  app.all('/api/auth/bootstrap-accounts', (req, res) => {
-    void bootstrapDisabledHandler(req, res);
   });
 
   app.all('/api/me/session', (req, res) => {

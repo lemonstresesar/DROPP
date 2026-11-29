@@ -23,7 +23,7 @@ export function parseDroppRoute(pathname: string, search = ''): ParsedRoute {
   if (cleanPath === '/admin') {
     return { route: 'admin', shopId: null, postId: null };
   }
-  if (cleanPath === '/vendeur') {
+  if (cleanPath === '/vendeur' || cleanPath === '/vendor') {
     return { route: 'vendor', shopId: null, postId: null };
   }
   if (cleanPath.startsWith('/boutique/')) {

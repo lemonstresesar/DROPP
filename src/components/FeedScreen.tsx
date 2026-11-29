@@ -22,7 +22,14 @@ import type { DroppDictionary } from '../i18n/translations';
 import type { FeedPost, FeedSubTab, LanguageCode, ShopProfile, UserSession } from '../types/dropp';
 import { formatCompactCount, formatFcfa } from '../utils/formatters';
 import { buildCloudinaryMediaUrl } from '../utils/cloudinary';
-import { isPostDeleted } from '../utils/commerce';
+import {
+  formatPromoCountdown,
+  getEffectivePromoPercent,
+  isPostDeleted,
+  isPostInTombstoneWindow,
+  isPostOrderable,
+  isShopStoryActive,
+} from '../utils/commerce';
 import { canBuy, canLikeAndComment, isSuspendedVendor } from '../utils/permissions';
 
 interface FeedScreenProps {
@@ -30,6 +37,7 @@ interface FeedScreenProps {
   lang: LanguageCode;
   session: UserSession | null;
   posts: FeedPost[];
+  allPosts?: FeedPost[];
   shops: ShopProfile[];
   catalogLoading?: boolean;
   catalogError?: string | null;
@@ -70,6 +78,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
   lang,
   session,
   posts,
+  allPosts,
   shops,
   catalogLoading,
   catalogError,
@@ -106,10 +115,20 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
   const [expandedDescMap, setExpandedDescMap] = useState<Record<string, boolean>>({});
   const [videoReadyMap, setVideoReadyMap] = useState<Record<string, boolean>>({});
   const [heartBursts, setHeartBursts] = useState<Record<string, HeartBurst[]>>({});
+  const [visibleCount, setVisibleCount] = useState(12);
+  const [dismissedTombstonePostId, setDismissedTombstonePostId] = useState<string | null>(null);
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const lastTapRef = useRef<{ postId: string; time: number } | null>(null);
   const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const tombstoneDirectPost = useMemo(() => {
+    if (!initialPostId || dismissedTombstonePostId === initialPostId) return null;
+    const pool = allPosts || posts;
+    const target = pool.find((p) => p.postId === initialPostId);
+    if (target && isPostInTombstoneWindow(target)) return target;
+    return null;
+  }, [allPosts, posts, initialPostId, dismissedTombstonePostId]);
 
   const visiblePosts = useMemo(() => {
     const active = posts.filter((p) => !isPostDeleted(p));
@@ -117,8 +136,31 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
     return active.filter((p) => followedShopIds.includes(p.shopId));
   }, [posts, subTab, followedShopIds]);
 
+  useEffect(() => {
+    setVisibleCount(12);
+  }, [subTab]);
+
+  useEffect(() => {
+    if (!initialPostId) return;
+    const idx = visiblePosts.findIndex((p) => p.postId === initialPostId);
+    if (idx >= 0 && idx >= visibleCount) {
+      setVisibleCount(idx + 4);
+    }
+  }, [initialPostId, visiblePosts, visibleCount]);
+
+  useEffect(() => {
+    if (activeIndex >= visibleCount - 2 && visibleCount < visiblePosts.length) {
+      setVisibleCount((prev) => Math.min(visiblePosts.length, prev + 12));
+    }
+  }, [activeIndex, visibleCount, visiblePosts.length]);
+
+  const paginatedPosts = useMemo(
+    () => visiblePosts.slice(0, visibleCount),
+    [visiblePosts, visibleCount]
+  );
+
   const followedStories = useMemo(
-    () => shops.filter((s) => followedShopIds.includes(s.shopId) && s.hasActiveStory),
+    () => shops.filter((s) => followedShopIds.includes(s.shopId) && isShopStoryActive(s)),
     [shops, followedShopIds]
   );
 
@@ -146,7 +188,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
             if (idxAttr !== null) {
               const idx = Number(idxAttr);
               setActiveIndex(idx);
-              const post = visiblePosts[idx];
+              const post = paginatedPosts[idx];
               if (post) onPostVisible(post.postId);
             }
           }
@@ -157,11 +199,11 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
 
     Array.from(container.children).forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, [visiblePosts, onPostVisible]);
+  }, [paginatedPosts, onPostVisible]);
 
   // Preload poster images for the next 2 posts only (2GB RAM friendly)
   useEffect(() => {
-    const upcoming = visiblePosts.slice(activeIndex + 1, activeIndex + 3);
+    const upcoming = paginatedPosts.slice(activeIndex + 1, activeIndex + 3);
     upcoming.forEach((p) => {
       const img = new Image();
       img.src = buildCloudinaryMediaUrl(p.posterUrl, {
@@ -169,16 +211,16 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         isThumbnail: false,
       });
     });
-  }, [activeIndex, visiblePosts, dataSaver]);
+  }, [activeIndex, paginatedPosts, dataSaver]);
 
   const scrollToIndex = useCallback(
     (nextIdx: number) => {
       if (!scrollerRef.current) return;
-      const clamped = Math.max(0, Math.min(visiblePosts.length - 1, nextIdx));
+      const clamped = Math.max(0, Math.min(paginatedPosts.length - 1, nextIdx));
       const target = scrollerRef.current.children[clamped] as HTMLElement | undefined;
       target?.scrollIntoView({ behavior: 'smooth' });
     },
-    [visiblePosts.length]
+    [paginatedPosts.length]
   );
 
   // Keyboard Up/Down navigation for TikTok Web desktop convenience
@@ -400,8 +442,23 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         </div>
       )}
 
-      {/* Loading / Error / Empty Catalog / Empty Following States */}
-      {catalogLoading && posts.length === 0 ? (
+      {/* Tombstone / Loading / Error / Empty Catalog / Empty Following States */}
+      {tombstoneDirectPost ? (
+        <div className="max-w-sm px-6 text-center space-y-4">
+          <div className="px-3 py-1 rounded-full bg-[#E5484D]/15 border border-[#E5484D]/40 text-[#FCA5A5] text-xs font-bold inline-block">
+            {t.vendor.deletedTombstone}
+          </div>
+          <h2 className="text-lg font-bold text-[var(--dropp-text)]">{tombstoneDirectPost.title}</h2>
+          <p className="text-xs text-[var(--dropp-muted)]">{tombstoneDirectPost.shopName}</p>
+          <button
+            type="button"
+            onClick={() => setDismissedTombstonePostId(tombstoneDirectPost.postId)}
+            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold transition-colors"
+          >
+            {t.feed.discoverForYou}
+          </button>
+        </div>
+      ) : catalogLoading && posts.length === 0 ? (
         <div className="max-w-sm px-6 text-center space-y-3">
           <div className="w-10 h-10 rounded-full border-2 border-[#FF5A1F] border-t-transparent animate-spin mx-auto" />
           <p className="text-sm text-[var(--dropp-muted)]">…</p>
@@ -453,7 +510,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
             data-testid="feed-scroller"
             className="w-full h-full lg:w-[410px] lg:h-[calc(100dvh-2rem)] lg:rounded-2xl lg:overflow-hidden lg:border lg:border-[var(--dropp-border)] overflow-y-scroll snap-y snap-mandatory no-scrollbar bg-black"
           >
-            {visiblePosts.map((post, idx) => {
+            {paginatedPosts.map((post, idx) => {
               const isActive = idx === activeIndex;
               const isNear = Math.abs(idx - activeIndex) <= 1;
               const isLiked = likedIds.includes(post.postId);
@@ -461,6 +518,10 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
               const isFollowed = followedShopIds.includes(post.shopId);
               const isPaused = Boolean(pausedMap[post.postId]);
               const isExpanded = Boolean(expandedDescMap[post.postId]);
+              const activePromoPct = getEffectivePromoPercent(post);
+              const promoCountdown =
+                activePromoPct > 0 ? formatPromoCountdown(post.promoExpiresAt, lang) : null;
+              const orderable = isPostOrderable(post);
               const shouldAutoplay = isActive && !isPaused && (!dataSaver || Boolean(manualPlayMap[post.postId]));
               const posterSrc = buildCloudinaryMediaUrl(post.posterUrl, {
                 dataSaver,
@@ -654,9 +715,10 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                     {userCanPurchase && (
                       <button
                         type="button"
+                        disabled={!orderable}
                         onClick={() => onOpenOrder(post)}
                         aria-label={`${t.actions.cart} — ${post.title}`}
-                        className="relative min-w-[44px] min-h-[44px] flex flex-col items-center justify-center text-white"
+                        className="relative min-w-[44px] min-h-[44px] flex flex-col items-center justify-center text-white disabled:opacity-45"
                       >
                         <span className="w-10 h-10 rounded-full bg-black/80 border border-[#FF5A1F]/50 flex items-center justify-center">
                           <ShoppingBag className="w-5 h-5 text-[#FF5A1F]" aria-hidden="true" />
@@ -736,10 +798,20 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                       </button>
                     </div>
 
-                    <div className="flex items-baseline gap-3 text-xs text-zinc-200">
+                    <div className="flex items-baseline gap-2.5 flex-wrap text-xs text-zinc-200">
                       <span className="text-base font-bold text-[#FF5A1F] tabular-nums">
                         {formatFcfa(post.priceFcfa)}
                       </span>
+                      {activePromoPct > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#FF5A1F]/90 text-white text-[10px] font-bold">
+                          -{activePromoPct}%{promoCountdown ? ` · ${promoCountdown}` : ''}
+                        </span>
+                      )}
+                      {!orderable && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/90 text-black text-[10px] font-bold">
+                          {t.vendor.unavailableBadge}
+                        </span>
+                      )}
                       <span aria-hidden="true" className="text-zinc-400">·</span>
                       <span className="font-medium tabular-nums">
                         {t.feed.moqLabel} : {post.moq} {t.sheets.pcsUnit}
@@ -749,16 +821,28 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                     {userCanPurchase && (
                       <button
                         type="button"
+                        disabled={!orderable}
                         onClick={() => onOpenOrder(post)}
-                        className="mt-0.5 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] active:scale-[0.98] text-white text-sm font-bold shadow-lg shadow-[#FF5A1F]/25 transition-all whitespace-nowrap"
+                        className="mt-0.5 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] active:scale-[0.98] text-white text-sm font-bold shadow-lg shadow-[#FF5A1F]/25 transition-all whitespace-nowrap disabled:opacity-45"
                       >
-                        {t.feed.orderNow}
+                        {orderable ? t.feed.orderNow : t.vendor.unavailableBadge}
                       </button>
                     )}
                   </div>
                 </article>
               );
             })}
+            {paginatedPosts.length < visiblePosts.length && (
+              <div className="snap-start snap-always h-28 flex items-center justify-center bg-black px-4">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => prev + 12)}
+                  className="min-h-[44px] px-6 rounded-xl bg-[#FF5A1F] text-white text-xs font-bold"
+                >
+                  {t.actions.loadMore} ({visiblePosts.length - paginatedPosts.length})
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Desktop TikTok Web Prev/Next Controls */}
@@ -775,7 +859,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
             <button
               type="button"
               onClick={() => scrollToIndex(activeIndex + 1)}
-              disabled={activeIndex >= visiblePosts.length - 1}
+              disabled={activeIndex >= paginatedPosts.length - 1}
               aria-label={t.feed.nextVideo}
               className="w-11 h-11 rounded-full bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-[var(--dropp-text)] flex items-center justify-center hover:border-[var(--dropp-border-strong)] disabled:opacity-30 transition-colors"
             >

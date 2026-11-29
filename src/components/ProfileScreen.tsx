@@ -40,6 +40,7 @@ import type {
 } from '../types/dropp';
 import { formatCompactCount, formatFcfa } from '../utils/formatters';
 import { buildCloudinaryMediaUrl, uploadSignedMediaWithProgress } from '../utils/cloudinary';
+import { isPostDeleted, isPostInTombstoneWindow, REFERRAL_BONUS_FCFA } from '../utils/commerce';
 import {
   canRequestVendorKyc,
   canSendMessage,
@@ -59,6 +60,7 @@ interface ProfileScreenProps {
   themePref: ThemePreference;
   onChangeTheme: (pref: ThemePreference) => void;
   session: UserSession | null;
+  paymentMode?: 'sandbox' | 'live';
   firebaseUid: string | null;
   profileLoading: boolean;
   profileError: string | null;
@@ -91,7 +93,7 @@ interface ProfileScreenProps {
   onOpenProductDetail: (post: FeedPost) => void;
   onClearViewedShop: () => void;
   onMessageShop: (shop: ShopProfile) => void;
-  onOpenVendorStudio: (tab?: 'publish' | 'orders' | 'stories' | 'kyc' | 'promos' | 'settings') => void;
+  onOpenVendorStudio: (tab?: 'publish' | 'orders' | 'stories' | 'kyc' | 'promos' | 'stats' | 'settings') => void;
   onOpenAdminConsole: () => void;
   onUpdateProfileAvatar?: (avatarUrl: string) => Promise<boolean>;
   onCancelOrder: (orderId: string) => void;
@@ -99,8 +101,16 @@ interface ProfileScreenProps {
   onRetryOrderPayment?: (
     orderId: string,
     paymentMethod: PaymentMethod,
-    simulateMobileSuccess?: boolean
-  ) => Promise<boolean> | boolean;
+    simulateMobileSuccess?: boolean,
+    phone?: string
+  ) => Promise<{
+    ok: boolean;
+    awaitingPayment?: boolean;
+    paymentUrl?: string;
+    ussdPrompt?: string;
+    message?: string;
+    error?: string;
+  }>;
   onOpenDispute: (
     orderId: string,
     payload:
@@ -132,7 +142,14 @@ interface ProfileScreenProps {
     amountFcfa: number,
     method: 'mtn_momo' | 'orange_money',
     phone: string
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{
+    ok: boolean;
+    awaitingPayment?: boolean;
+    paymentUrl?: string;
+    ussdPrompt?: string;
+    message?: string;
+    error?: string;
+  }>;
   onWithdraw: (
     amountFcfa: number,
     method: 'mtn_momo' | 'orange_money',
@@ -161,6 +178,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   themePref,
   onChangeTheme,
   session,
+  paymentMode = 'sandbox',
   firebaseUid,
   profileLoading,
   profileError,
@@ -234,9 +252,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   );
 
   const shopPosts = useMemo(() => {
-    if (activeShop) return posts.filter((p) => p.shopId === activeShop.shopId);
-    if (session?.shopId) return posts.filter((p) => p.shopId === session.shopId);
-    return posts.filter((p) => bookmarkedIds.includes(p.postId));
+    const visible = posts.filter((p) => !isPostDeleted(p) || isPostInTombstoneWindow(p));
+    if (activeShop) return visible.filter((p) => p.shopId === activeShop.shopId);
+    if (session?.shopId) return visible.filter((p) => p.shopId === session.shopId);
+    return visible.filter((p) => bookmarkedIds.includes(p.postId));
   }, [activeShop, session, posts, bookmarkedIds]);
 
   const roleLabel = isAdminUser(session)
@@ -577,7 +596,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                     </div>
                   </div>
                   <span className="text-[11px] font-semibold text-[#FF5A1F] bg-[#FF5A1F]/10 px-2.5 py-1 rounded-lg">
-                    +500 FCFA
+                    +{formatFcfa(REFERRAL_BONUS_FCFA)}
                   </span>
                 </div>
               </div>
@@ -663,12 +682,18 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 </div>
               ) : (
                 <div className="grid grid-cols-3 gap-1.5 rounded-2xl overflow-hidden">
-                  {shopPosts.map((post) => (
+                  {shopPosts.map((post) => {
+                    const isTombstone = isPostInTombstoneWindow(post);
+                    const isUnavailable = !isTombstone && post.isAvailable === false;
+                    return (
                     <button
                       key={post.postId}
                       type="button"
-                      onClick={() => onWatchPost(post.postId)}
-                      className="relative aspect-[3/4] bg-black overflow-hidden group rounded-xl border border-[var(--dropp-border)]"
+                      disabled={isTombstone}
+                      onClick={() => {
+                        if (!isTombstone) onWatchPost(post.postId);
+                      }}
+                      className="relative aspect-[3/4] bg-black overflow-hidden group rounded-xl border border-[var(--dropp-border)] disabled:opacity-70"
                     >
                       <img
                         src={buildCloudinaryMediaUrl(post.posterUrl, {
@@ -677,18 +702,32 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                         })}
                         alt={post.title}
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        className={`w-full h-full object-cover ${isTombstone ? 'grayscale opacity-45' : 'group-hover:scale-105 transition-transform duration-300'}`}
                       />
                       <span className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/85 to-transparent pointer-events-none" aria-hidden="true" />
-                      <span className="absolute bottom-2 left-2 text-[11px] font-bold text-[#FF5A1F] drop-shadow tabular-nums">
-                        {formatFcfa(post.priceFcfa)}
-                      </span>
-                      <Play
-                        className="w-4 h-4 text-white/90 absolute top-2 right-2 drop-shadow"
-                        aria-hidden="true"
-                      />
+                      {isTombstone ? (
+                        <span className="absolute inset-x-1.5 bottom-2 px-1.5 py-0.5 rounded bg-[#E5484D]/85 text-white text-[10px] font-bold text-center">
+                          {t.vendor.deletedTombstone}
+                        </span>
+                      ) : (
+                        <span className="absolute bottom-2 left-2 text-[11px] font-bold text-[#FF5A1F] drop-shadow tabular-nums">
+                          {formatFcfa(post.priceFcfa)}
+                        </span>
+                      )}
+                      {isUnavailable && (
+                        <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-amber-500/90 text-black text-[9px] font-bold">
+                          {t.vendor.unavailableBadge}
+                        </span>
+                      )}
+                      {!isTombstone && (
+                        <Play
+                          className="w-4 h-4 text-white/90 absolute top-2 right-2 drop-shadow"
+                          aria-hidden="true"
+                        />
+                      )}
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -696,12 +735,18 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
           {effectiveTab === 'products' && (
             <div className="pt-4 space-y-3">
-              {shopPosts.map((post) => (
+              {shopPosts.map((post) => {
+                const isTombstone = isPostInTombstoneWindow(post);
+                const isUnavailable = !isTombstone && post.isAvailable === false;
+                return (
                 <button
                   key={post.postId}
                   type="button"
-                  onClick={() => onOpenProductDetail(post)}
-                  className="w-full p-3.5 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex items-center gap-3.5 text-left hover:border-[var(--dropp-border-strong)] transition-colors"
+                  disabled={isTombstone}
+                  onClick={() => {
+                    if (!isTombstone) onOpenProductDetail(post);
+                  }}
+                  className="w-full p-3.5 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex items-center gap-3.5 text-left hover:border-[var(--dropp-border-strong)] transition-colors disabled:opacity-65"
                 >
                   <img
                     src={buildCloudinaryMediaUrl(post.posterUrl, {
@@ -710,10 +755,22 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                     })}
                     alt={post.title}
                     referrerPolicy="no-referrer"
-                    className="w-14 h-16 rounded-xl object-cover shrink-0 bg-black"
+                    className={`w-14 h-16 rounded-xl object-cover shrink-0 bg-black ${isTombstone ? 'grayscale' : ''}`}
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold text-[var(--dropp-text)]">{post.title}</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-semibold text-[var(--dropp-text)]">{post.title}</span>
+                      {isTombstone && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#E5484D]/15 text-[#FCA5A5] text-[10px] font-bold">
+                          {t.vendor.deletedTombstone}
+                        </span>
+                      )}
+                      {isUnavailable && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-bold">
+                          {t.vendor.unavailableBadge}
+                        </span>
+                      )}
+                    </div>
                     <div className="text-xs text-[var(--dropp-muted)] mt-1 tabular-nums flex items-center gap-2">
                       <span className="font-bold text-[var(--dropp-accent)] text-sm">{formatFcfa(post.priceFcfa)}</span>
                       <span>·</span>
@@ -721,7 +778,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                     </div>
                   </div>
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -781,9 +839,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 t={t}
                 section={effectiveTab}
                 session={session}
+                paymentMode={paymentMode}
                 isOnline={isOnline}
                 isPremiumShop={Boolean(myShop?.isPremium)}
                 orders={orders}
+                posts={posts}
                 transactions={transactions}
                 withdrawalRequests={withdrawalRequests}
                 notifications={notifications}

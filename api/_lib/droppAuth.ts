@@ -20,6 +20,11 @@ export const firebaseConfig = require('../../firebase-applet-config.json') as {
 
 export type DroppRole = 'client' | 'vendor' | 'admin';
 export type DroppVendorStatus = 'none' | 'pending' | 'approved' | 'rejected' | 'suspended';
+export type PaymentMode = 'sandbox' | 'live';
+
+export function getPaymentMode(): PaymentMode {
+  return process.env.PAYMENT_MODE?.trim().toLowerCase() === 'live' ? 'live' : 'sandbox';
+}
 
 export interface AuthoritativeSession {
   uid: string;
@@ -42,6 +47,13 @@ export interface AuthoritativeSession {
   hasEscrowPin?: boolean;
   deliveryHubs?: Array<Record<string, unknown>>;
   savedMoMoAccounts?: Array<Record<string, unknown>>;
+  referrals?: Array<{
+    uid: string;
+    displayName: string;
+    hasCompletedFirstOrder: boolean;
+    bonusFcfa: number;
+    status: 'pending' | 'rewarded';
+  }>;
   emailVerified: boolean;
   disabled?: boolean;
 }
@@ -395,6 +407,33 @@ export async function resolveAuthoritativeSession(token: string): Promise<Author
 
   const fallbackSuffix =
     uid.slice(0, 6).toUpperCase().replace(/[^A-Z0-9]/g, 'X') || 'USER01';
+  const resolvedReferralCode =
+    typeof userData.referralCode === 'string' && userData.referralCode
+      ? userData.referralCode
+      : `DROPP-${fallbackSuffix}`;
+
+  let referrals: AuthoritativeSession['referrals'] = undefined;
+  if (!isAdmin && resolvedReferralCode) {
+    const refSnap = await db
+      .collection('users')
+      .where('referredByCode', '==', resolvedReferralCode)
+      .limit(50)
+      .get()
+      .catch(() => null);
+    if (refSnap) {
+      referrals = refSnap.docs.map((d) => {
+        const rd = d.data() as Record<string, unknown>;
+        const completed = Boolean(rd.hasCompletedFirstOrder);
+        return {
+          uid: d.id,
+          displayName: String(rd.displayName || 'Filleul DROPP'),
+          hasCompletedFirstOrder: completed,
+          bonusFcfa: completed ? 1000 : 0,
+          status: completed ? 'rewarded' : 'pending',
+        };
+      });
+    }
+  }
 
   return {
     uid,
@@ -420,10 +459,8 @@ export async function resolveAuthoritativeSession(token: string): Promise<Author
     referredByCode:
       typeof userData.referredByCode === 'string' ? userData.referredByCode : undefined,
     hasCompletedFirstOrder: Boolean(userData.hasCompletedFirstOrder),
-    referralCode:
-      typeof userData.referralCode === 'string' && userData.referralCode
-        ? userData.referralCode
-        : `DROPP-${fallbackSuffix}`,
+    referralCode: resolvedReferralCode,
+    referrals,
     avatarUrl:
       typeof userData.avatarUrl === 'string' && userData.avatarUrl
         ? userData.avatarUrl

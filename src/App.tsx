@@ -23,6 +23,7 @@ import { useTheme } from './hooks/useTheme';
 import type { AppRoute, FeedPost, NavTab, ShopProfile } from './types/dropp';
 import type { VendorStudioTab } from './components/VendorStudioScreen';
 import { buildDroppPath, parseDroppRoute, routeToNavTab } from './utils/routing';
+import { isPostDeleted, isPostInTombstoneWindow, MAX_COMPARATOR_ITEMS } from './utils/commerce';
 import {
   canAccessAdmin,
   canBuy,
@@ -153,6 +154,7 @@ export default function App() {
     actionError,
     clearActionError,
     recordViewedPost,
+    recordPostShare,
     toggleLike,
     toggleBookmark,
     toggleFollowShop,
@@ -188,8 +190,12 @@ export default function App() {
     submitVendorKyc,
     publishVendorPost,
     reducePostPrice,
+    updateVendorPostDetails,
+    toggleVendorPostAvailability,
+    archiveVendorPost,
     softDeletePost,
     createPromo,
+    deactivatePromo,
     activatePremium,
     updateShopSettings,
     submitCertDossier,
@@ -212,6 +218,8 @@ export default function App() {
     applyReferralCode,
     submitAppRating,
     signOutUser,
+    paymentMode,
+    callApiWithAuth,
   } = useDroppState(isOnline);
 
   const t = TRANSLATIONS[lang];
@@ -264,18 +272,19 @@ export default function App() {
         replace?: boolean;
       }
     ) => {
-      const nextShopId = opts?.shopId ?? null;
-      const nextPostId = opts?.postId ?? null;
-      if (opts?.vendorTab) {
+      const nextRouteResolved = isAdminUser(session) ? 'admin' : nextRoute;
+      const nextShopId = nextRouteResolved === 'admin' ? null : (opts?.shopId ?? null);
+      const nextPostId = nextRouteResolved === 'admin' ? null : (opts?.postId ?? null);
+      if (opts?.vendorTab && nextRouteResolved === 'vendor') {
         setVendorStudioTab(opts.vendorTab);
       }
-      setAppRoute(nextRoute);
+      setAppRoute(nextRouteResolved);
       setViewedShopId(nextShopId);
       setSelectedPostId(nextPostId);
 
       if (typeof window !== 'undefined') {
         const targetPath = buildDroppPath({
-          route: nextRoute,
+          route: nextRouteResolved,
           shopId: nextShopId,
           postId: nextPostId,
         });
@@ -289,7 +298,7 @@ export default function App() {
         }
       }
     },
-    []
+    [session]
   );
 
   useEffect(() => {
@@ -302,6 +311,39 @@ export default function App() {
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
+
+  useEffect(() => {
+    if (!authReady || profileLoading) return;
+    if (isAdminUser(session)) {
+      setShowCartDrawer(false);
+      setOrderPost(null);
+      setDetailPost(null);
+      setCommentsPost(null);
+      setSharePost(null);
+      setStoryShop(null);
+      setShowCreateSheet(false);
+      setShowComparator(false);
+      setShowRfqModal(false);
+      if (appRoute !== 'admin') {
+        navigateTo('admin', { replace: true });
+      }
+      return;
+    }
+    if (
+      appRoute === 'vendor' &&
+      session &&
+      !isApprovedVendorUser(session) &&
+      !canViewOwnSalesOrders(session) &&
+      vendorStudioTab !== 'kyc'
+    ) {
+      navigateTo('profile', { replace: true });
+      setUiNotice(
+        lang === 'en'
+          ? 'Seller account required to access Vendor Studio.'
+          : 'Accès réservé aux comptes vendeurs.'
+      );
+    }
+  }, [authReady, profileLoading, session, appRoute, vendorStudioTab, navigateTo, lang]);
 
   useEffect(() => {
     if (appRoute === 'admin' && canAccessAdmin(session)) {
@@ -327,9 +369,30 @@ export default function App() {
       posts.filter(
         (p) =>
           p.status === 'published' &&
+          !isPostDeleted(p) &&
           shops.some((s) => s.shopId === p.shopId && s.vendorStatus === 'approved')
       ),
     [posts, shops]
+  );
+
+  const tombstoneAndLivePosts = useMemo(
+    () =>
+      posts.filter(
+        (p) =>
+          ((p.status === 'published' && !isPostDeleted(p)) || isPostInTombstoneWindow(p)) &&
+          shops.some((s) => s.shopId === p.shopId && s.vendorStatus === 'approved')
+      ),
+    [posts, shops]
+  );
+
+  const activeOrderPost = useMemo(
+    () => (orderPost ? posts.find((p) => p.postId === orderPost.postId) || orderPost : null),
+    [orderPost, posts]
+  );
+
+  const activeDetailPost = useMemo(
+    () => (detailPost ? posts.find((p) => p.postId === detailPost.postId) || detailPost : null),
+    [detailPost, posts]
   );
 
   const totalCartQty = useMemo(
@@ -379,7 +442,7 @@ export default function App() {
   const handleToggleCompare = (postId: string) => {
     setCompareIds((prev) => {
       if (prev.includes(postId)) return prev.filter((id) => id !== postId);
-      if (prev.length >= 4) return [...prev.slice(1), postId];
+      if (prev.length >= MAX_COMPARATOR_ITEMS) return [...prev.slice(1), postId];
       return [...prev, postId];
     });
   };
@@ -463,7 +526,7 @@ export default function App() {
       <OfflineBanner isOnline={isOnline} justReconnected={justReconnected} t={t} />
 
       {/* Desktop Left Sidebar (hidden on full-screen Admin Console) */}
-      {appRoute !== 'admin' && (
+      {appRoute !== 'admin' && !isAdminUser(session) && (
       <aside className="hidden lg:flex flex-col w-60 shrink-0 border-r border-[var(--dropp-border)] bg-[var(--dropp-bg)] px-4 py-5 justify-between">
         <div className="space-y-6">
           <div className="px-2">
@@ -715,6 +778,11 @@ export default function App() {
             <Suspense fallback={<ScreenSkeleton />}>
               <AdminDashboardScreen
                 t={t}
+                lang={lang}
+                onChangeLang={setLang}
+                themePref={themePref}
+                onChangeTheme={setThemePref}
+                onSignOut={signOutUser}
                 adminUsers={adminUsers}
                 withdrawalRequests={withdrawalRequests}
                 auditLogs={auditLogs}
@@ -727,7 +795,7 @@ export default function App() {
                 shops={shops}
                 posts={posts}
                 onRefresh={refreshAdminOverview}
-                onBack={() => navigateTo('profile')}
+                onBack={() => navigateTo('admin')}
                 onReviewKyc={reviewKycApplication}
                 onScheduleKycAudit={scheduleKycAudit}
                 onResolveDispute={resolveDispute}
@@ -824,6 +892,7 @@ export default function App() {
               <VendorStudioScreen
                 t={t}
                 session={session}
+                paymentMode={paymentMode}
                 shops={shops}
                 posts={posts}
                 orders={orders}
@@ -834,13 +903,19 @@ export default function App() {
                 onSubmitKyc={submitVendorKyc}
                 onPublishPost={publishVendorPost}
                 onReducePostPrice={reducePostPrice}
+                onUpdatePostDetails={updateVendorPostDetails}
+                onTogglePostAvailability={toggleVendorPostAvailability}
+                onArchivePost={archiveVendorPost}
                 onSoftDeletePost={softDeletePost}
                 onPublishStory={publishVendorStory}
                 onUpdateOrderStatus={updateOrderStatusByVendor}
                 onAssignOrderTracking={assignOrderTracking}
                 onCreatePromo={createPromo}
+                onDeactivatePromo={deactivatePromo}
                 onActivatePremium={activatePremium}
                 onUpdateShopSettings={updateShopSettings}
+                onSaveMoMoAccounts={saveMoMoAccounts}
+                transactions={transactions}
                 onSubmitCertDossier={submitCertDossier}
                 onWatchPost={handleWatchPost}
                 onOpenRfq={handleOpenRfqModal}
@@ -850,12 +925,13 @@ export default function App() {
           )
         )}
 
-        {appRoute === 'feed' && (
+        {appRoute === 'feed' && !isAdminUser(session) && (
           <FeedScreen
             t={t}
             lang={lang}
             session={session}
             posts={publishedPosts}
+            allPosts={tombstoneAndLivePosts}
             shops={shops}
             catalogLoading={catalogLoading}
             catalogError={catalogError}
@@ -892,7 +968,7 @@ export default function App() {
           />
         )}
 
-        {appRoute === 'market' && (
+        {appRoute === 'market' && !isAdminUser(session) && (
           <Suspense fallback={<ScreenSkeleton />}>
             <MarketScreen
               t={t}
@@ -910,6 +986,8 @@ export default function App() {
               cartCount={totalCartQty}
               dataSaver={dataSaver}
               initialQuery={marketInitialQuery}
+              onRequireAuth={() => setShowAuthModal(true)}
+              callApiWithAuth={callApiWithAuth}
               onWatchPost={handleWatchPost}
               onOpenProductDetail={handleOpenDetail}
               onToggleCompare={handleToggleCompare}
@@ -920,13 +998,14 @@ export default function App() {
           </Suspense>
         )}
 
-        {appRoute === 'messages' && (
+        {appRoute === 'messages' && !isAdminUser(session) && (
           <Suspense fallback={<ScreenSkeleton />}>
             <MessagesScreen
               t={t}
               session={session}
               conversations={conversations}
               rfqs={rfqs}
+              posts={tombstoneAndLivePosts}
               activeConversationId={activeConversationId}
               onSelectConversation={setActiveConversationId}
               onSendMessage={sendMessage}
@@ -938,7 +1017,7 @@ export default function App() {
           </Suspense>
         )}
 
-        {(appRoute === 'profile' || appRoute === 'shop') && (
+        {(appRoute === 'profile' || appRoute === 'shop') && !isAdminUser(session) && (
           <Suspense fallback={<ScreenSkeleton />}>
             <ProfileScreen
               t={t}
@@ -947,6 +1026,7 @@ export default function App() {
               themePref={themePref}
               onChangeTheme={setThemePref}
               session={session}
+              paymentMode={paymentMode}
               firebaseUid={firebaseUid}
               profileLoading={profileLoading}
               profileError={profileError}
@@ -954,7 +1034,7 @@ export default function App() {
               isOnline={isOnline}
               viewedShop={viewedShop}
               shops={shops}
-              posts={publishedPosts}
+              posts={tombstoneAndLivePosts}
               likedIds={likedIds}
               bookmarkedIds={bookmarkedIds}
               followedShopIds={followedShopIds}
@@ -1011,7 +1091,7 @@ export default function App() {
       </main>
 
       {/* Mobile Navigation Bar (hidden on full-screen Admin / Vendor workspaces) */}
-      {appRoute !== 'admin' && appRoute !== 'vendor' && (
+      {appRoute !== 'admin' && appRoute !== 'vendor' && !isAdminUser(session) && (
       <nav
         aria-label="Navigation mobile"
         className={`lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-[var(--dropp-elevated)]/95 backdrop-blur-md border-t border-[var(--dropp-border)] grid ${
@@ -1111,10 +1191,10 @@ export default function App() {
         />
       )}
 
-      {orderPost && (
+      {activeOrderPost && (
         <QuickOrderSheet
           t={t}
-          post={orderPost}
+          post={activeOrderPost}
           cartCount={totalCartQty}
           canOrder={!session || canBuy(session)}
           firstOrderReferralDiscountEligible={Boolean(
@@ -1131,6 +1211,7 @@ export default function App() {
         <ShareSheet
           t={t}
           post={sharePost}
+          onRecordShare={recordPostShare}
           onClose={() => setSharePost(null)}
         />
       )}
@@ -1165,14 +1246,14 @@ export default function App() {
         />
       )}
 
-      {detailPost && (
+      {activeDetailPost && (
         <Suspense fallback={null}>
           <ProductDetailSheet
             t={t}
             session={session}
-            post={detailPost}
-            shop={shops.find((s) => s.shopId === detailPost.shopId)}
-            reviews={reviewsByPost[detailPost.postId] || []}
+            post={activeDetailPost}
+            shop={shops.find((s) => s.shopId === activeDetailPost.shopId)}
+            reviews={reviewsByPost[activeDetailPost.postId] || []}
             dataSaver={dataSaver}
             isAuthenticated={Boolean(session)}
             onRequireAuth={() => setShowAuthModal(true)}
@@ -1224,7 +1305,9 @@ export default function App() {
             t={t}
             cartItems={cartItems}
             shops={shops}
+            posts={tombstoneAndLivePosts}
             session={session}
+            paymentMode={paymentMode}
             isOnline={isOnline}
             onRequireAuth={() => setShowAuthModal(true)}
             onUpdateQty={updateCartItemQty}

@@ -22,8 +22,15 @@ import type {
   ShopProfile,
   UserSession,
 } from '../types/dropp';
-import { formatFcfa, getUnitPriceForQty } from '../utils/formatters';
-import { computeReferralDiscountFcfa } from '../utils/commerce';
+import { formatFcfa } from '../utils/formatters';
+import {
+  computePostEffectiveUnitPrice,
+  computeReferralDiscountFcfa,
+  formatPromoCountdown,
+  getEffectivePromoPercent,
+  isPostDeleted,
+  isPostOrderable,
+} from '../utils/commerce';
 import {
   canCreateRfq,
   canRequestVendorKyc,
@@ -373,43 +380,86 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
   onOpenCart,
   onClose,
 }) => {
-  const defaultVariant = post.variants[0];
-  const [selectedVariantId, setSelectedVariantId] = useState(defaultVariant?.id || '');
+  const variantsList =
+    post.variants.length > 0 ? post.variants : [{ id: 'v1', label: 'Standard', priceDeltaFcfa: 0 }];
+  const defaultVariant = variantsList[0];
+  const [variantQtys, setVariantQtys] = useState<Record<string, number>>(() => ({
+    [defaultVariant.id]: post.moq,
+  }));
+  const [sampleVariantId, setSampleVariantId] = useState(defaultVariant.id);
   const [isSample, setIsSample] = useState(false);
-  const [qty, setQty] = useState(post.moq);
   const [addedFeedback, setAddedFeedback] = useState(false);
 
-  const selectedVariant = post.variants.find((v) => v.id === selectedVariantId) || defaultVariant;
-  const effectiveQty = isSample ? 1 : qty;
-  const unitPrice = isSample
-    ? (post.samplePriceFcfa ?? post.priceFcfa) + (selectedVariant?.priceDeltaFcfa || 0)
-    : getUnitPriceForQty(
-        post.tiers,
-        effectiveQty,
-        post.priceFcfa,
-        selectedVariant?.priceDeltaFcfa || 0
-      );
-  const totalFcfa = unitPrice * effectiveQty;
+  const deleted = isPostDeleted(post);
+  const orderable = isPostOrderable(post);
+  const activePromoPct = getEffectivePromoPercent(post);
+  const promoCountdown = activePromoPct > 0 ? formatPromoCountdown(post.promoExpiresAt) : '';
+
+  const totalNonSampleQty = variantsList.reduce((sum, v) => sum + (variantQtys[v.id] || 0), 0);
+  const effectiveTotalQty = isSample ? 1 : totalNonSampleQty;
+  const moqSatisfied = isSample || totalNonSampleQty >= post.moq;
+
+  const totalFcfa = isSample
+    ? computePostEffectiveUnitPrice(
+        post,
+        variantsList.find((v) => v.id === sampleVariantId)?.priceDeltaFcfa || 0,
+        1,
+        true
+      )
+    : variantsList.reduce((sum, v) => {
+        const q = variantQtys[v.id] || 0;
+        if (q <= 0) return sum;
+        return sum + computePostEffectiveUnitPrice(post, v.priceDeltaFcfa, totalNonSampleQty, false) * q;
+      }, 0);
+
+  const avgUnitPrice =
+    effectiveTotalQty > 0
+      ? Math.round(totalFcfa / effectiveTotalQty)
+      : computePostEffectiveUnitPrice(post, 0, post.moq, false);
+
   const referralPreviewDiscount = firstOrderReferralDiscountEligible
     ? computeReferralDiscountFcfa(totalFcfa, 'DROPP-REF', false)
     : 0;
 
   const handleAdd = () => {
-    if (!selectedVariant) return;
-    onAddToCart({
-      postId: post.postId,
-      shopId: post.shopId,
-      shopName: post.shopName,
-      shopCity: post.city,
-      title: post.title,
-      variantId: selectedVariant.id,
-      variantLabel: selectedVariant.label,
-      qty: effectiveQty,
-      moq: post.moq,
-      isSample,
-      unitPriceFcfa: unitPrice,
-      posterUrl: post.posterUrl,
-    });
+    if (!orderable || !canOrder) return;
+    if (isSample) {
+      const sv = variantsList.find((v) => v.id === sampleVariantId) || defaultVariant;
+      onAddToCart({
+        postId: post.postId,
+        shopId: post.shopId,
+        shopName: post.shopName,
+        shopCity: post.city,
+        title: post.title,
+        variantId: sv.id,
+        variantLabel: sv.label,
+        qty: 1,
+        moq: post.moq,
+        isSample: true,
+        unitPriceFcfa: computePostEffectiveUnitPrice(post, sv.priceDeltaFcfa, 1, true),
+        posterUrl: post.posterUrl,
+      });
+    } else {
+      if (!moqSatisfied) return;
+      for (const v of variantsList) {
+        const q = variantQtys[v.id] || 0;
+        if (q <= 0) continue;
+        onAddToCart({
+          postId: post.postId,
+          shopId: post.shopId,
+          shopName: post.shopName,
+          shopCity: post.city,
+          title: post.title,
+          variantId: v.id,
+          variantLabel: v.label,
+          qty: q,
+          moq: post.moq,
+          isSample: false,
+          unitPriceFcfa: computePostEffectiveUnitPrice(post, v.priceDeltaFcfa, totalNonSampleQty, false),
+          posterUrl: post.posterUrl,
+        });
+      }
+    }
     setAddedFeedback(true);
     setTimeout(() => setAddedFeedback(false), 2200);
   };
@@ -429,14 +479,28 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
             referrerPolicy="no-referrer"
             className="w-16 h-20 rounded-xl object-cover bg-black shrink-0"
           />
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="text-xs text-[var(--dropp-muted)]">{post.shopName} · {post.city}</p>
             <h3 className="text-sm font-semibold text-[var(--dropp-text)] line-clamp-2">{post.title}</h3>
-            <p className="mt-1 text-base font-bold text-[var(--dropp-accent)] tabular-nums">
-              {formatFcfa(unitPrice)} <span className="text-xs font-normal text-[var(--dropp-muted)]">/ {t.sheets.pcsUnit}</span>
-            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <span className="text-base font-bold text-[var(--dropp-accent)] tabular-nums">
+                {formatFcfa(avgUnitPrice)}{' '}
+                <span className="text-xs font-normal text-[var(--dropp-muted)]">/ {t.sheets.pcsUnit}</span>
+              </span>
+              {activePromoPct > 0 && (
+                <span className="px-2 py-0.5 rounded bg-[#FF5A1F]/15 text-[#FF5A1F] text-[11px] font-bold">
+                  -{activePromoPct}%{promoCountdown ? ` · ${promoCountdown}` : ''}
+                </span>
+              )}
+            </div>
           </div>
         </div>
+
+        {!orderable && (
+          <div className="p-3 rounded-xl bg-[#E5484D]/15 border border-[#E5484D]/40 text-xs font-semibold text-[#FCA5A5]">
+            {deleted ? t.vendor.deletedTombstone : t.vendor.unavailableBadge} — commande désactivée.
+          </div>
+        )}
 
         {/* Wholesale Tiers */}
         <div>
@@ -445,15 +509,22 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
             {post.tiers.map((tier, idx) => {
               const active =
                 !isSample &&
-                effectiveQty >= tier.minQty &&
-                (tier.maxQty === null || effectiveQty <= tier.maxQty);
+                effectiveTotalQty >= tier.minQty &&
+                (tier.maxQty === null || effectiveTotalQty <= tier.maxQty);
               return (
                 <button
                   key={idx}
                   type="button"
                   onClick={() => {
                     setIsSample(false);
-                    setQty(tier.minQty);
+                    setVariantQtys((prev) => {
+                      const cur = Object.values(prev).reduce((s, q) => s + q, 0);
+                      if (cur >= tier.minQty) return prev;
+                      return {
+                        ...prev,
+                        [defaultVariant.id]: (prev[defaultVariant.id] || 0) + (tier.minQty - cur),
+                      };
+                    });
                   }}
                   className={`p-2.5 rounded-xl border text-left transition-colors ${
                     active
@@ -473,43 +544,94 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
           </div>
         </div>
 
-        {/* Variants (Zero-Stock Rule: never disabled) */}
-        <div>
-          <p className="text-xs font-semibold text-[var(--dropp-muted)] mb-2">{t.sheets.selectVariant}</p>
-          <div className="flex flex-wrap gap-2">
-            {post.variants.map((v) => {
-              const selected = v.id === selectedVariantId;
+        {/* Multi-variant selection */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-[var(--dropp-muted)]">{t.sheets.selectVariant}</span>
+            {!isSample && (
+              <span className={`font-semibold tabular-nums ${moqSatisfied ? 'text-emerald-500' : 'text-[#F5A524]'}`}>
+                Total : {totalNonSampleQty} / {post.moq} {t.sheets.pcsUnit} min
+              </span>
+            )}
+          </div>
+          <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+            {variantsList.map((v) => {
+              const vQty = variantQtys[v.id] || 0;
               return (
-                <button
+                <div
                   key={v.id}
-                  type="button"
-                  onClick={() => setSelectedVariantId(v.id)}
-                  className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors flex items-center gap-2 ${
-                    selected
-                      ? 'border-[var(--dropp-accent)] bg-[var(--dropp-accent)]/15 text-[var(--dropp-text)]'
-                      : 'border-[var(--dropp-border)] bg-[var(--dropp-surface)] text-[var(--dropp-text)] hover:border-[var(--dropp-border-strong)]'
+                  className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs ${
+                    (isSample ? sampleVariantId === v.id : vQty > 0)
+                      ? 'border-[var(--dropp-accent)] bg-[var(--dropp-accent)]/10'
+                      : 'border-[var(--dropp-border)] bg-[var(--dropp-surface)]'
                   }`}
                 >
-                  {v.colorHex && (
-                    <span
-                      className="w-3 h-3 rounded-full border border-black/20 dark:border-white/25 shrink-0"
-                      style={{ backgroundColor: v.colorHex }}
-                      aria-hidden="true"
-                    />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isSample) {
+                        setSampleVariantId(v.id);
+                      } else if (vQty === 0) {
+                        setVariantQtys((prev) => ({ ...prev, [v.id]: 1 }));
+                      }
+                    }}
+                    className="flex items-center gap-2 min-w-0 text-left flex-1"
+                  >
+                    {v.colorHex && (
+                      <span
+                        className="w-3 h-3 rounded-full border border-black/20 dark:border-white/25 shrink-0"
+                        style={{ backgroundColor: v.colorHex }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="font-medium text-[var(--dropp-text)] truncate">{v.label}</span>
+                    {v.priceDeltaFcfa !== 0 && (
+                      <span className="text-[11px] text-[var(--dropp-muted)] tabular-nums shrink-0">
+                        {v.priceDeltaFcfa > 0 ? `+${formatFcfa(v.priceDeltaFcfa)}` : formatFcfa(v.priceDeltaFcfa)}
+                      </span>
+                    )}
+                  </button>
+
+                  {!isSample && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={`Diminuer ${v.label}`}
+                        onClick={() =>
+                          setVariantQtys((prev) => ({
+                            ...prev,
+                            [v.id]: Math.max(0, (prev[v.id] || 0) - 1),
+                          }))
+                        }
+                        className="w-8 h-8 rounded-lg bg-[var(--dropp-bg)] border border-[var(--dropp-border)] flex items-center justify-center text-[var(--dropp-text)]"
+                      >
+                        <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                      <span className="w-7 text-center font-bold tabular-nums text-[var(--dropp-text)]">
+                        {vQty}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Augmenter ${v.label}`}
+                        onClick={() =>
+                          setVariantQtys((prev) => ({
+                            ...prev,
+                            [v.id]: (prev[v.id] || 0) + 1,
+                          }))
+                        }
+                        className="w-8 h-8 rounded-lg bg-[var(--dropp-bg)] border border-[var(--dropp-border)] flex items-center justify-center text-[var(--dropp-text)]"
+                      >
+                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
                   )}
-                  <span>{v.label}</span>
-                </button>
+                </div>
               );
             })}
           </div>
-          {selectedVariant && (selectedVariant.stock ?? 1) <= 0 && (
-            <p className="mt-1.5 text-[11px] text-[var(--dropp-muted)]">
-              {t.product.preorderAvailable}
-            </p>
-          )}
         </div>
 
-        {/* Sample toggle + Quantity stepper */}
+        {/* Sample toggle */}
         <div className="flex items-center justify-between gap-4 pt-1">
           <label className="inline-flex items-center gap-2.5 text-xs text-[var(--dropp-text)] cursor-pointer min-h-[44px]">
             <input
@@ -520,30 +642,6 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
             />
             <span>{t.sheets.sampleOption}</span>
           </label>
-
-          {!isSample && (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                aria-label="-"
-                onClick={() => setQty((q) => Math.max(post.moq, q - 1))}
-                className="w-11 h-11 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex items-center justify-center text-[var(--dropp-text)] hover:bg-[var(--dropp-surface-alt)]"
-              >
-                <Minus className="w-4 h-4" aria-hidden="true" />
-              </button>
-              <span className="w-10 text-center text-sm font-bold tabular-nums text-[var(--dropp-text)]">
-                {qty}
-              </span>
-              <button
-                type="button"
-                aria-label="+"
-                onClick={() => setQty((q) => q + 1)}
-                className="w-11 h-11 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex items-center justify-center text-[var(--dropp-text)] hover:bg-[var(--dropp-surface-alt)]"
-              >
-                <Plus className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-          )}
         </div>
 
         {/* Total + CTA */}
@@ -552,11 +650,11 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
             <span className="text-[var(--dropp-muted)]">{t.sheets.estimatedTotal}</span>
             <div className="text-right">
               <span className="text-lg font-bold text-[var(--dropp-text)] tabular-nums">
-                {formatFcfa(totalFcfa - referralPreviewDiscount)}
+                {formatFcfa(Math.max(0, totalFcfa - referralPreviewDiscount))}
               </span>
               {referralPreviewDiscount > 0 && (
                 <p className="text-[11px] text-emerald-500 font-semibold tabular-nums">
-                  -5% parrainage (-{formatFcfa(referralPreviewDiscount)})
+                  -2% parrainage (-{formatFcfa(referralPreviewDiscount)})
                 </p>
               )}
             </div>
@@ -569,7 +667,7 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
           <button
             type="button"
             onClick={handleAdd}
-            disabled={!canOrder || !selectedVariant}
+            disabled={!canOrder || !orderable || !moqSatisfied}
             className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-40"
           >
             {addedFeedback ? (
@@ -614,10 +712,11 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
 interface ShareSheetProps {
   t: DroppDictionary;
   post: FeedPost;
+  onRecordShare?: (postId: string) => void;
   onClose: () => void;
 }
 
-export const ShareSheet: React.FC<ShareSheetProps> = ({ t, post, onClose }) => {
+export const ShareSheet: React.FC<ShareSheetProps> = ({ t, post, onRecordShare, onClose }) => {
   const [copied, setCopied] = useState(false);
   const directUrl = `${window.location.origin}/?post=${encodeURIComponent(post.postId)}`;
 
@@ -625,6 +724,7 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({ t, post, onClose }) => {
     try {
       await navigator.clipboard.writeText(directUrl);
       setCopied(true);
+      onRecordShare?.(post.postId);
       setTimeout(() => setCopied(false), 2000);
     } catch {
       // Fallback ignored in restricted frames
@@ -639,6 +739,7 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({ t, post, onClose }) => {
           text: `${post.shopName} — ${formatFcfa(post.priceFcfa)}`,
           url: directUrl,
         })
+        .then(() => onRecordShare?.(post.postId))
         .catch(() => undefined);
     }
   };

@@ -10,22 +10,39 @@ import {
   getRetryableActions,
 } from './offlineQueue';
 import {
+  CERTIFIED_COMMISSION_PERCENT,
+  DEFAULT_COMMISSION_PERCENT,
   MAX_COMPARATOR_ITEMS,
   POST_TOMBSTONE_MS,
+  PREMIUM_COMMISSION_PERCENT,
   REFERRAL_BONUS_FCFA,
+  REFERRAL_MIN_ORDER_SUBTOTAL_FCFA,
+  applyPromoDiscountFcfa,
   calculateVendorShippingFcfa,
   canBuyerCancelOrder,
   canBuyerDisputeOrder,
   canReducePostPrice,
   computeCommissionSplit,
+  computePostEffectiveUnitPrice,
+  computeReducedTiers,
   computeReferralDiscountFcfa,
   filterAndSortMarketPosts,
+  getEffectivePromoPercent,
+  getOrderTimelineStepIndex,
   groupCartByVendor,
+  isOrderEligibleForAutoEscrow,
   isPostDeleted,
   isPostInTombstoneWindow,
+  isPostOrderable,
+  isPostPromoActive,
+  isShopPremiumActive,
+  isShopStoryActive,
   processMultiVendorCheckout,
   qualifiesForReferralReward,
+  recalculateCartPostTiers,
   resolveEscrowOnDispute,
+  resolveOrderDeliveryMode,
+  resolveShopCommissionPercent,
 } from './commerce';
 import {
   canAccessAdmin,
@@ -94,6 +111,7 @@ test('routing utility parses and builds all canonical DROPP routes cleanly', () 
   assert.deepEqual(parseDroppRoute('/profil', ''), { route: 'profile', shopId: null, postId: null });
   assert.deepEqual(parseDroppRoute('/admin', ''), { route: 'admin', shopId: null, postId: null });
   assert.deepEqual(parseDroppRoute('/vendeur', ''), { route: 'vendor', shopId: null, postId: null });
+  assert.deepEqual(parseDroppRoute('/vendor', ''), { route: 'vendor', shopId: null, postId: null });
   assert.deepEqual(parseDroppRoute('/boutique/shop-akwa-mode/', ''), {
     route: 'shop',
     shopId: 'shop-akwa-mode',
@@ -539,21 +557,39 @@ test('downward-only price reduction, 14-day tombstone window, and zero-stock cat
   assert.equal(marketResults[0].postId, 'p-live');
 });
 
-test('referral 5000 FCFA bonus, -5% first-order discount, partial dispute split, carrier shipping, and comparator cap (#45, #46, #49, #52)', () => {
-  assert.equal(REFERRAL_BONUS_FCFA, 5000);
+test('referral 1000 FCFA bonus, -2% discount (>= 50k min), partial dispute split, weight-free shipping, and comparator cap', () => {
+  assert.equal(REFERRAL_BONUS_FCFA, 1000);
+  assert.equal(REFERRAL_MIN_ORDER_SUBTOTAL_FCFA, 50000);
   assert.equal(MAX_COMPARATOR_ITEMS, 3);
-  assert.equal(computeReferralDiscountFcfa(100000, 'DROPP-AKWA1', false), 5000);
+  assert.equal(computeReferralDiscountFcfa(100000, 'DROPP-AKWA1', false), 2000);
+  assert.equal(computeReferralDiscountFcfa(49000, 'DROPP-AKWA1', false), 0);
   assert.equal(computeReferralDiscountFcfa(100000, 'DROPP-AKWA1', true), 0);
   assert.equal(computeReferralDiscountFcfa(100000, '', false), 0);
+
+  assert.equal(
+    qualifiesForReferralReward({ referredByCode: 'DROPP-AKWA1', hasCompletedFirstOrder: false, orderStatus: 'delivered', subtotalFcfa: 50000 }),
+    true
+  );
+  assert.equal(
+    qualifiesForReferralReward({ referredByCode: 'DROPP-AKWA1', hasCompletedFirstOrder: false, orderStatus: 'delivered', subtotalFcfa: 40000 }),
+    false
+  );
 
   assert.equal(
     calculateVendorShippingFcfa(40000, 'Douala', 'Yaoundé', { carrierId: 'retrait_depot' }),
     0
   );
   assert.equal(
-    calculateVendorShippingFcfa(40000, 'Douala', 'Yaoundé', { carrierId: 'finexs', weightKg: 35 }),
+    calculateVendorShippingFcfa(40000, 'Douala', 'Yaoundé', { carrierId: 'finexs' }),
+    2500
+  );
+  assert.equal(
+    calculateVendorShippingFcfa(60000, 'Douala', 'Yaoundé', { carrierId: 'finexs' }),
     3500
   );
+  assert.equal(resolveOrderDeliveryMode('retrait_depot', 'Douala', 'Yaoundé'), 'pickup');
+  assert.equal(resolveOrderDeliveryMode('coursier', 'Douala', 'Douala'), 'intra_city');
+  assert.equal(resolveOrderDeliveryMode('finexs', 'Douala', 'Yaoundé'), 'inter_city');
 
   const partial = resolveEscrowOnDispute(
     {
@@ -575,4 +611,196 @@ test('referral 5000 FCFA bonus, -5% first-order discount, partial dispute split,
   assert.equal(partial.vendorGrossReleaseFcfa, 70000);
   assert.equal(partial.orderStatus, 'delivered');
 });
+
+test('computeReducedTiers proportionally lowers wholesale tiers without ever increasing prices, and stories expire after 24h', () => {
+  const tiers = [
+    { minQty: 1, maxQty: 9, unitPriceFcfa: 20000 },
+    { minQty: 10, maxQty: 49, unitPriceFcfa: 16000 },
+    { minQty: 50, maxQty: null, unitPriceFcfa: 12000 },
+  ];
+  const lowered = computeReducedTiers(tiers, 20000, 15000);
+  assert.equal(lowered[0].unitPriceFcfa, 15000);
+  assert.equal(lowered[1].unitPriceFcfa, 12000);
+  assert.equal(lowered[2].unitPriceFcfa, 9000);
+  assert.ok(lowered.every((t, i) => t.unitPriceFcfa <= tiers[i].unitPriceFcfa));
+
+  // Attempting to pass an equal/higher new price never increases tiers
+  const unchanged = computeReducedTiers(tiers, 20000, 22000);
+  assert.deepEqual(unchanged, tiers);
+
+  const now = Date.parse('2026-11-28T12:00:00Z');
+  assert.equal(
+    isShopStoryActive(
+      { hasActiveStory: true, storyPreviewText: 'Nouveau container', storyExpiresAt: '2026-11-29T10:00:00Z' },
+      now
+    ),
+    true
+  );
+  assert.equal(
+    isShopStoryActive(
+      { hasActiveStory: true, storyPreviewText: 'Expirée', storyExpiresAt: '2026-11-28T11:59:00Z' },
+      now
+    ),
+    false
+  );
+  assert.equal(
+    isShopStoryActive(
+      { hasActiveStory: true, storyPreviewText: 'Sans date' },
+      now
+    ),
+    false
+  );
+});
+
+test('multi-variant cart pricing combines post quantities for tiers and enforces real promo expiration & availability', () => {
+  const now = Date.parse('2026-11-28T12:00:00Z');
+  const activePromoPost = {
+    postId: 'p-mv',
+    shopId: 's1',
+    shopName: 'Boutique Akwa',
+    city: 'Douala',
+    priceFcfa: 10000,
+    promoPercent: 10,
+    promoExpiresAt: '2026-11-29T12:00:00Z',
+    moq: 10,
+    status: 'published',
+    isAvailable: true,
+    tiers: [
+      { minQty: 10, maxQty: 19, unitPriceFcfa: 10000 },
+      { minQty: 20, maxQty: null, unitPriceFcfa: 8000 },
+    ],
+    variants: [
+      { id: 'v-red', label: 'Rouge · M', priceDeltaFcfa: 0 },
+      { id: 'v-blue', label: 'Bleu · XL', priceDeltaFcfa: 500 },
+    ],
+  } as FeedPost;
+
+  assert.equal(isPostPromoActive(activePromoPost, now), true);
+  assert.equal(getEffectivePromoPercent(activePromoPost, now), 10);
+  assert.equal(applyPromoDiscountFcfa(10000, 10), 9000);
+  assert.equal(isPostOrderable(activePromoPost), true);
+  assert.equal(isPostOrderable({ ...activePromoPost, isAvailable: false }), false);
+  assert.equal(isPostOrderable({ ...activePromoPost, status: 'archived' }), false);
+
+  // Two variants of 10 pcs each = 20 pcs total -> reaches the 20+ tier (8000 FCFA) with -10% promo
+  const cartItems: LocalCartPreviewItem[] = [
+    {
+      postId: 'p-mv',
+      shopId: 's1',
+      shopName: 'Boutique Akwa',
+      shopCity: 'Douala',
+      title: 'Lot Mixte',
+      variantId: 'v-red',
+      variantLabel: 'Rouge · M',
+      qty: 10,
+      unitPriceFcfa: 10000,
+      posterUrl: '/x.webp',
+    },
+    {
+      postId: 'p-mv',
+      shopId: 's1',
+      shopName: 'Boutique Akwa',
+      shopCity: 'Douala',
+      title: 'Lot Mixte',
+      variantId: 'v-blue',
+      variantLabel: 'Bleu · XL',
+      qty: 10,
+      unitPriceFcfa: 10500,
+      posterUrl: '/x.webp',
+    },
+  ];
+
+  const recalculated = recalculateCartPostTiers(cartItems, [activePromoPost], now);
+  assert.equal(recalculated[0].unitPriceFcfa, 7200); // 8000 * 0.9
+  assert.equal(recalculated[1].unitPriceFcfa, 7650); // (8000 + 500) * 0.9
+
+  // After promo expires, price automatically returns to full tier price (8000 & 8500)
+  const afterExpiry = Date.parse('2026-11-30T12:00:00Z');
+  assert.equal(isPostPromoActive(activePromoPost, afterExpiry), false);
+  assert.equal(getEffectivePromoPercent(activePromoPost, afterExpiry), 0);
+  assert.equal(computePostEffectiveUnitPrice(activePromoPost, 0, 20, false, afterExpiry), 8000);
+});
+
+test('commissions 5 / 3.5 / 2, 6-step order timeline, and 48h auto-escrow eligibility', () => {
+  assert.equal(DEFAULT_COMMISSION_PERCENT, 5);
+  assert.equal(CERTIFIED_COMMISSION_PERCENT, 3.5);
+  assert.equal(PREMIUM_COMMISSION_PERCENT, 2);
+
+  const now = Date.parse('2026-11-29T12:00:00Z');
+  assert.equal(resolveShopCommissionPercent({ isCertified: false, isPremium: false }, null, now), 5);
+  assert.equal(resolveShopCommissionPercent({ isCertified: true, isPremium: false }, null, now), 3.5);
+  assert.equal(
+    resolveShopCommissionPercent(
+      { isCertified: false, isPremium: true, premiumUntil: '2026-12-20T00:00:00Z' },
+      null,
+      now
+    ),
+    2
+  );
+  assert.equal(
+    isShopPremiumActive({ isPremium: true, premiumUntil: '2026-11-28T00:00:00Z' }, now),
+    false
+  );
+  // Expired premium falls back to certified or standard
+  assert.equal(
+    resolveShopCommissionPercent(
+      { isCertified: true, isPremium: true, premiumUntil: '2026-11-28T00:00:00Z' },
+      null,
+      now
+    ),
+    3.5
+  );
+
+  assert.equal(getOrderTimelineStepIndex({ status: 'pending', escrowStatus: 'held' }), 0);
+  assert.equal(getOrderTimelineStepIndex({ status: 'confirmed', escrowStatus: 'held' }), 1);
+  assert.equal(getOrderTimelineStepIndex({ status: 'delivering', escrowStatus: 'held' }), 2);
+  assert.equal(getOrderTimelineStepIndex({ status: 'delivered', escrowStatus: 'held', arrivedAtAgencyAt: '2026-11-29T10:00:00Z' }), 3);
+  assert.equal(getOrderTimelineStepIndex({ status: 'delivered', escrowStatus: 'held', proofValidatedAt: '2026-11-29T10:00:00Z' }), 4);
+  assert.equal(getOrderTimelineStepIndex({ status: 'delivered', escrowStatus: 'released' }), 5);
+
+  // Auto-escrow after 48h from proofValidatedAt or arrivedAtAgencyAt with waybill
+  assert.equal(
+    isOrderEligibleForAutoEscrow(
+      { status: 'delivered', escrowStatus: 'held', proofValidatedAt: '2026-11-27T11:00:00Z' },
+      48,
+      now
+    ),
+    true
+  );
+  assert.equal(
+    isOrderEligibleForAutoEscrow(
+      { status: 'delivered', escrowStatus: 'held', proofValidatedAt: '2026-11-28T11:00:00Z' },
+      48,
+      now
+    ),
+    false
+  );
+  assert.equal(
+    isOrderEligibleForAutoEscrow(
+      {
+        status: 'delivered',
+        escrowStatus: 'held',
+        arrivedAtAgencyAt: '2026-11-27T10:00:00Z',
+        waybillNumber: 'FIN-9921',
+      },
+      48,
+      now
+    ),
+    true
+  );
+  assert.equal(
+    isOrderEligibleForAutoEscrow(
+      {
+        status: 'delivered',
+        escrowStatus: 'held',
+        proofValidatedAt: '2026-11-25T10:00:00Z',
+        disputeId: 'LIT-1',
+      },
+      48,
+      now
+    ),
+    false
+  );
+});
+
 

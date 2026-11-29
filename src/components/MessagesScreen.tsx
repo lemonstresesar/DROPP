@@ -19,11 +19,13 @@ import type {
   ChatMessage,
   Conversation,
   DealOfferCard,
+  FeedPost,
   RfqRequest,
   UserSession,
 } from '../types/dropp';
 import { formatFcfa } from '../utils/formatters';
 import { uploadSignedMediaWithProgress } from '../utils/cloudinary';
+import { isPostDeleted, isPostInTombstoneWindow, isPostOrderable } from '../utils/commerce';
 import { canBuy, canCreateRfq, canRespondToRfq, canSendMessage } from '../utils/permissions';
 
 interface MessagesScreenProps {
@@ -31,6 +33,7 @@ interface MessagesScreenProps {
   session: UserSession | null;
   conversations: Conversation[];
   rfqs: RfqRequest[];
+  posts?: FeedPost[];
   activeConversationId: string | null;
   onSelectConversation: (id: string) => void;
   onSendMessage: (
@@ -63,6 +66,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
   session,
   conversations,
   rfqs,
+  posts = [],
   activeConversationId,
   onSelectConversation,
   onSendMessage,
@@ -72,6 +76,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
   onOpenAuth,
 }) => {
   const [subTab, setSubTab] = useState<'chats' | 'rfqs'>('chats');
+  const [convVisibleCount, setConvVisibleCount] = useState(12);
   const [mobileShowingThread, setMobileShowingThread] = useState(Boolean(activeConversationId));
   const [draft, setDraft] = useState('');
   const [showOfferForm, setShowOfferForm] = useState(false);
@@ -390,7 +395,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
             {conversations.length === 0 ? (
               <p className="p-6 text-xs text-[var(--dropp-muted)] text-center">{t.messages.noConversations}</p>
             ) : (
-              conversations.map((conv) => {
+              conversations.slice(0, convVisibleCount).map((conv) => {
                 const active = conv.conversationId === activeConv?.conversationId;
                 return (
                   <button
@@ -431,6 +436,17 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                   </button>
                 );
               })
+            )}
+            {convVisibleCount < conversations.length && (
+              <div className="p-3">
+                <button
+                  type="button"
+                  onClick={() => setConvVisibleCount((c) => c + 12)}
+                  className="w-full min-h-[40px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[var(--dropp-accent)] text-xs font-bold text-[var(--dropp-text)]"
+                >
+                  {t.actions.loadMore} ({conversations.length - convVisibleCount})
+                </button>
+              </div>
             )}
           </aside>
 
@@ -587,7 +603,17 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                       key={msg.messageId}
                       className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
                     >
-                      {msg.kind === 'offer' && msg.offer ? (
+                      {msg.kind === 'offer' && msg.offer ? (() => {
+                        const offerPost = msg.offer.postId
+                          ? posts.find((p) => p.postId === msg.offer?.postId)
+                          : undefined;
+                        const offerTombstoned = Boolean(
+                          offerPost && (isPostDeleted(offerPost) || isPostInTombstoneWindow(offerPost))
+                        );
+                        const offerUnavailable = Boolean(
+                          offerPost && !offerTombstoned && !isPostOrderable(offerPost)
+                        );
+                        return (
                         <div className="max-w-sm w-full rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-accent)]/60 p-4 space-y-2.5">
                           <div className="flex items-center justify-between text-xs gap-2">
                             <span className="font-bold text-[var(--dropp-accent)]">
@@ -601,6 +627,17 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                                 : t.messages.offerPending}
                             </span>
                           </div>
+                          {(offerTombstoned || offerUnavailable) && (
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
+                                offerTombstoned
+                                  ? 'bg-[#E5484D]/15 text-[#FCA5A5]'
+                                  : 'bg-amber-500/15 text-amber-400'
+                              }`}
+                            >
+                              {offerTombstoned ? t.vendor.deletedTombstone : t.vendor.unavailableBadge}
+                            </span>
+                          )}
                           {(msg.offer.proformaRef || msg.offer.expiresAt) && (
                             <div className="flex flex-wrap gap-1.5 text-[10px]">
                               {msg.offer.proformaRef && (
@@ -628,6 +665,8 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
 
                           {msg.offer.status === 'pending' &&
                             allowBuyerOrder &&
+                            !offerTombstoned &&
+                            !offerUnavailable &&
                             activeConv.buyerId === session.uid && (
                             <div className="grid grid-cols-2 gap-2 pt-1">
                               <button
@@ -653,7 +692,10 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                             </div>
                           )}
 
-                          {msg.offer.status === 'accepted' && allowBuyerOrder && (
+                          {msg.offer.status === 'accepted' &&
+                            allowBuyerOrder &&
+                            !offerTombstoned &&
+                            !offerUnavailable && (
                             <button
                               type="button"
                               onClick={onOpenCart}
@@ -663,7 +705,8 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                             </button>
                           )}
                         </div>
-                      ) : (
+                        );
+                      })() : (
                         <div
                           className={`max-w-md px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed ${
                             isMine

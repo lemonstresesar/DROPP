@@ -52,6 +52,7 @@ export interface DroppDictionary {
     approve: string;
     reject: string;
     submit: string;
+    loadMore: string;
   };
   sheets: {
     commentsTitle: string;
@@ -162,6 +163,7 @@ export interface DroppDictionary {
     containersTitle: string;
     containerFilterBtn: string;
     sampleFilterBtn: string;
+    visualSearchAuthRequired: string;
   };
   product: {
     detailTitle: string;
@@ -213,6 +215,10 @@ export interface DroppDictionary {
     successDesc: string;
     viewOrdersBtn: string;
     removeItem: string;
+    testModeBanner: string;
+    livePaymentPendingTitle: string;
+    livePaymentPendingDesc: string;
+    openPaymentLink: string;
   };
   orders: {
     title: string;
@@ -362,6 +368,33 @@ export interface DroppDictionary {
     kpiPostsCount: string;
     backToProfile: string;
     openRfqBtn: string;
+    deletedTombstone: string;
+    unavailableBadge: string;
+    makeUnavailableBtn: string;
+    makeAvailableBtn: string;
+    archiveBtn: string;
+    unarchiveBtn: string;
+    deleteBtn: string;
+    editDescLabel: string;
+    lockedNotice: string;
+    subTabPublished: string;
+    subTabPending: string;
+    subTabRejected: string;
+    subTabDrafts: string;
+    subTabArchived: string;
+    statViews: string;
+    statShares: string;
+    statSales: string;
+    saveDraftBtn: string;
+    draftSavedNotice: string;
+    resumeDraftBtn: string;
+    deleteDraftBtn: string;
+    recordVideoBtn: string;
+    cameraUnsupported: string;
+    certifiedDirectPublish: string;
+    uncertifiedPendingPublish: string;
+    removePromoBtn: string;
+    tabStats: string;
   };
   admin: {
     title: string;
@@ -537,6 +570,7 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       approve: 'Approuver',
       reject: 'Rejeter',
       submit: 'Valider',
+      loadMore: 'Charger plus',
     },
     sheets: {
       commentsTitle: 'Commentaires',
@@ -639,15 +673,16 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       applyFiltersBtn: 'Appliquer les filtres',
       demoBadge: 'Démo fictive',
       activeFiltersLabel: 'filtres actifs',
-      visualSearchBtn: 'Recherche photo IA',
-      visualSearchTitle: 'Recherche visuelle par photo (Gemini)',
+      visualSearchBtn: 'Recherche photo',
+      visualSearchTitle: 'Recherche visuelle par photo',
       visualSearchDesc: 'Prenez ou importez la photo d’un produit pour retrouver les lots similaires sur DROPP.',
       visualSearchPick: 'Choisir / prendre une photo',
-      visualSearchAnalyzing: 'Analyse IA en cours…',
+      visualSearchAnalyzing: 'Analyse en cours…',
       visualSearchClear: 'Effacer recherche photo',
       containersTitle: 'Arrivages Conteneurs PAD / PAK',
       containerFilterBtn: 'Arrivages conteneurs',
       sampleFilterBtn: 'Échantillons dispos',
+      visualSearchAuthRequired: 'Connectez-vous pour utiliser la recherche visuelle par photo.',
     },
     product: {
       detailTitle: 'Fiche produit grossiste',
@@ -699,6 +734,10 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       successDesc: 'Vos sous-commandes par vendeur sont enregistrées et les fonds sont sécurisés en séquestre.',
       viewOrdersBtn: 'Suivre mes commandes',
       removeItem: 'Retirer',
+      testModeBanner: 'MODE TEST — paiements simulés (aucun prélèvement réel)',
+      livePaymentPendingTitle: 'Paiement en attente de confirmation',
+      livePaymentPendingDesc: 'Finalisez le règlement Mobile Money via le lien ou le code USSD ci-dessous. La commande sera activée après confirmation.',
+      openPaymentLink: 'Ouvrir la page de paiement',
     },
     orders: {
       title: 'Mes commandes & Séquestre',
@@ -743,9 +782,9 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       txEscrowHold: 'Paiement bloqué en séquestre',
       txEscrowRelease: 'Libération séquestre',
       txRefund: 'Remboursement commande',
-      txReferralBonus: 'Bonus parrainage (+5 000 FCFA)',
-      phoneLabel: 'Numéro Mobile Money (ex : 677102030)',
-      simulatedNotice: 'Paiement Mobile Money simulé sur cet environnement de test (aucun prélèvement réel).',
+      txReferralBonus: 'Bonus parrainage (+1 000 FCFA)',
+      phoneLabel: 'Numéro Mobile Money (9 chiffres)',
+      simulatedNotice: 'MODE TEST — paiement Mobile Money simulé sur cet environnement (aucun prélèvement réel).',
       withdrawRequestsTitle: 'Demandes de retrait',
       statusPending: 'En attente',
       statusApproved: 'Approuvé',
@@ -846,8 +885,35 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       kpiPendingEscrow: 'En séquestre',
       kpiSalesCount: 'Ventes confirmées',
       kpiPostsCount: 'Publications',
-      backToProfile: '← Mon profil',
+      backToProfile: 'Mon profil',
       openRfqBtn: 'Répondre aux devis (RFQ)',
+      deletedTombstone: 'Produit supprimé',
+      unavailableBadge: 'Indisponible',
+      makeUnavailableBtn: 'Rendre indisponible',
+      makeAvailableBtn: 'Rendre disponible',
+      archiveBtn: 'Archiver',
+      unarchiveBtn: 'Désarchiver',
+      deleteBtn: 'Supprimer',
+      editDescLabel: 'Description (seul champ texte modifiable)',
+      lockedNotice: 'Titre, photos et vidéo verrouillés après publication. Seuls la description et les prix à la baisse sont modifiables.',
+      subTabPublished: 'Publiées',
+      subTabPending: 'En attente',
+      subTabRejected: 'Rejetées',
+      subTabDrafts: 'Brouillons',
+      subTabArchived: 'Archivées',
+      statViews: 'Vues',
+      statShares: 'Partages',
+      statSales: 'Ventes',
+      saveDraftBtn: 'Enregistrer en brouillon',
+      draftSavedNotice: 'Brouillon local enregistré.',
+      resumeDraftBtn: 'Reprendre',
+      deleteDraftBtn: 'Supprimer brouillon',
+      recordVideoBtn: 'Filmer (≤ 15 s)',
+      cameraUnsupported: 'Caméra indisponible ou permission refusée. Importez une vidéo depuis votre appareil.',
+      certifiedDirectPublish: 'Boutique certifiée : vos Drops sont publiés directement.',
+      uncertifiedPendingPublish: 'Boutique non certifiée : chaque Drop reste en attente de validation admin avant mise en ligne.',
+      removePromoBtn: 'Retirer la promo',
+      tabStats: 'Statistiques & Revenus',
     },
     admin: {
       title: 'Console Super Admin DROPP',
@@ -897,7 +963,7 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       emptyDisputes: 'Aucun litige ouvert ou archivé pour le moment.',
       emptyWithdrawals: 'Aucune demande de retrait en attente ou traitée.',
       emptyAudit: 'Aucune action administrative enregistrée dans le journal.',
-      backToProfile: '← Mon profil',
+      backToProfile: 'Mon profil',
     },
     profile: {
       visitorTitle: 'Bienvenue sur DROPP',
@@ -917,7 +983,7 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       referralLabel: 'Code parrainage',
       referralApplyPlaceholder: 'Code parrain (ex : DROPP-AKWA1)',
       referralApplyBtn: 'Appliquer',
-      referralHint: 'Gagnez 5 000 FCFA après la 1ère commande livrée du filleul (qui reçoit -5 % immédiat).',
+      referralHint: 'Gagnez 1 000 FCFA après la 1ère commande livrée du filleul (qui reçoit -2 % dès 50 000 FCFA).',
       roleClient: 'Client',
       roleVendor: 'Vendeur',
       roleAdmin: 'Super Admin',
@@ -1021,6 +1087,7 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       approve: 'Approve',
       reject: 'Reject',
       submit: 'Submit',
+      loadMore: 'Load more',
     },
     sheets: {
       commentsTitle: 'Comments',
@@ -1123,8 +1190,8 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       applyFiltersBtn: 'Apply filters',
       demoBadge: 'Demo sample',
       activeFiltersLabel: 'active filters',
-      visualSearchBtn: 'AI Photo Search',
-      visualSearchTitle: 'Visual Product Search (Gemini)',
+      visualSearchBtn: 'Photo Search',
+      visualSearchTitle: 'Visual Product Search',
       visualSearchDesc: 'Take or upload a product photo to find matching wholesale listings on DROPP.',
       visualSearchPick: 'Choose / capture photo',
       visualSearchAnalyzing: 'Analyzing image…',
@@ -1132,6 +1199,7 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       containersTitle: 'PAD / PAK Container Arrivals',
       containerFilterBtn: 'Container arrivals',
       sampleFilterBtn: 'Samples available',
+      visualSearchAuthRequired: 'Sign in to use visual photo search.',
     },
     product: {
       detailTitle: 'Wholesale product sheet',
@@ -1183,6 +1251,10 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       successDesc: 'Sub-orders were created per vendor and funds are safely locked in escrow.',
       viewOrdersBtn: 'Track my orders',
       removeItem: 'Remove',
+      testModeBanner: 'TEST MODE — simulated payments (no real charge)',
+      livePaymentPendingTitle: 'Payment awaiting confirmation',
+      livePaymentPendingDesc: 'Complete Mobile Money payment via the link or USSD prompt below. Your order activates once confirmed.',
+      openPaymentLink: 'Open payment page',
     },
     orders: {
       title: 'My orders & Escrow',
@@ -1227,9 +1299,9 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       txEscrowHold: 'Escrow payment hold',
       txEscrowRelease: 'Escrow payout released',
       txRefund: 'Order refund',
-      txReferralBonus: 'Referral bonus (+5,000 FCFA)',
-      phoneLabel: 'Mobile Money phone (e.g., 677102030)',
-      simulatedNotice: 'Simulated Mobile Money flow for testing (no real funds are charged).',
+      txReferralBonus: 'Referral bonus (+1,000 FCFA)',
+      phoneLabel: 'Mobile Money phone (9 digits)',
+      simulatedNotice: 'TEST MODE — simulated Mobile Money flow (no real funds are charged).',
       withdrawRequestsTitle: 'Withdrawal requests',
       statusPending: 'Pending',
       statusApproved: 'Approved',
@@ -1330,8 +1402,35 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       kpiPendingEscrow: 'In escrow',
       kpiSalesCount: 'Completed sales',
       kpiPostsCount: 'Posts',
-      backToProfile: '← My profile',
+      backToProfile: 'My profile',
       openRfqBtn: 'Reply to RFQs',
+      deletedTombstone: 'Deleted product',
+      unavailableBadge: 'Unavailable',
+      makeUnavailableBtn: 'Mark unavailable',
+      makeAvailableBtn: 'Mark available',
+      archiveBtn: 'Archive',
+      unarchiveBtn: 'Unarchive',
+      deleteBtn: 'Delete',
+      editDescLabel: 'Description (only editable text)',
+      lockedNotice: 'Title, photos, and video are locked after publishing. Only description and lower prices can be edited.',
+      subTabPublished: 'Published',
+      subTabPending: 'Pending',
+      subTabRejected: 'Rejected',
+      subTabDrafts: 'Drafts',
+      subTabArchived: 'Archived',
+      statViews: 'Views',
+      statShares: 'Shares',
+      statSales: 'Sales',
+      saveDraftBtn: 'Save draft',
+      draftSavedNotice: 'Local draft saved.',
+      resumeDraftBtn: 'Resume',
+      deleteDraftBtn: 'Delete draft',
+      recordVideoBtn: 'Record (≤ 15s)',
+      cameraUnsupported: 'Camera unavailable or permission denied. Import a video file instead.',
+      certifiedDirectPublish: 'Verified shop: your Drops publish immediately.',
+      uncertifiedPendingPublish: 'Unverified shop: each Drop stays pending admin approval before going live.',
+      removePromoBtn: 'Remove promo',
+      tabStats: 'Analytics & Payouts',
     },
     admin: {
       title: 'DROPP Super Admin Console',
@@ -1381,7 +1480,7 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       emptyDisputes: 'No open or archived disputes yet.',
       emptyWithdrawals: 'No pending or processed withdrawal requests.',
       emptyAudit: 'No admin audit entries recorded yet.',
-      backToProfile: '← My profile',
+      backToProfile: 'My profile',
     },
     profile: {
       visitorTitle: 'Welcome to DROPP',
@@ -1401,7 +1500,7 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       referralLabel: 'Referral code',
       referralApplyPlaceholder: 'Referral code (e.g., DROPP-AKWA1)',
       referralApplyBtn: 'Apply',
-      referralHint: 'Earn 5,000 FCFA after the referred buyer completes their first delivered order (they get -5% off).',
+      referralHint: 'Earn 1,000 FCFA after referred buyer completes 1st order (they get -2% off for orders >= 50,000 FCFA).',
       roleClient: 'Buyer',
       roleVendor: 'Vendor',
       roleAdmin: 'Super Admin',

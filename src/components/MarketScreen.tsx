@@ -26,7 +26,13 @@ import type {
 } from '../types/dropp';
 import { formatFcfa } from '../utils/formatters';
 import { buildCloudinaryMediaUrl } from '../utils/cloudinary';
-import { filterAndSortMarketPosts, MAX_COMPARATOR_ITEMS } from '../utils/commerce';
+import {
+  filterAndSortMarketPosts,
+  formatPromoCountdown,
+  getEffectivePromoPercent,
+  isPostOrderable,
+  MAX_COMPARATOR_ITEMS,
+} from '../utils/commerce';
 import { canBuy, canCreateRfq, canRespondToRfq } from '../utils/permissions';
 
 interface MarketScreenProps {
@@ -45,6 +51,11 @@ interface MarketScreenProps {
   cartCount: number;
   dataSaver: boolean;
   initialQuery?: string;
+  onRequireAuth?: () => void;
+  callApiWithAuth?: <T = Record<string, unknown>>(
+    url: string,
+    init?: RequestInit
+  ) => Promise<{ ok: boolean; status: number; data?: T; error?: string }>;
   onWatchPost: (postId: string) => void;
   onOpenProductDetail: (post: FeedPost) => void;
   onToggleCompare: (postId: string) => void;
@@ -119,6 +130,8 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
   cartCount,
   dataSaver,
   initialQuery = '',
+  onRequireAuth,
+  callApiWithAuth,
   onWatchPost,
   onOpenProductDetail,
   onToggleCompare,
@@ -142,6 +155,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
   const [minRating, setMinRating] = useState(0);
   const [sortBy, setSortBy] = useState<MarketSortOption>('recommended');
 
+  const [visibleCount, setVisibleCount] = useState(12);
   const [visualSearchOpen, setVisualSearchOpen] = useState(false);
   const [visualSearchLoading, setVisualSearchLoading] = useState(false);
   const [visualSearchError, setVisualSearchError] = useState('');
@@ -157,19 +171,37 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
     setQuery(initialQuery);
   }, [initialQuery]);
 
+  useEffect(() => {
+    setVisibleCount(12);
+  }, [
+    query,
+    category,
+    city,
+    neighborhood,
+    certifiedOnly,
+    sampleOnly,
+    containerArrivalOnly,
+    maxPriceStr,
+    maxMoqStr,
+    minRating,
+    sortBy,
+    visualSearchResult,
+  ]);
+
   const handleVisualFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!session) {
+      e.target.value = '';
+      setVisualSearchError(t.market.visualSearchAuthRequired);
+      onRequireAuth?.();
+      return;
+    }
     setVisualSearchError('');
     setVisualSearchLoading(true);
     try {
       const imageBase64 = await compressImageFileToJpegBase64(file);
-      const res = await fetch('/api/ai/visual-search', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64, mimeType: 'image/jpeg' }),
-      });
-      const json = (await res.json().catch(() => ({}))) as {
+      type VisualResp = {
         ok?: boolean;
         error?: string;
         productName?: string;
@@ -177,8 +209,32 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
         keywords?: string[];
         matchedPostIds?: string[];
       };
-      if (!res.ok || !json.ok) {
-        setVisualSearchError(json.error || 'Analyse visuelle indisponible.');
+      let json: VisualResp | undefined;
+      let ok = false;
+      if (callApiWithAuth) {
+        const res = await callApiWithAuth<VisualResp>('/api/ai/visual-search', {
+          method: 'POST',
+          body: JSON.stringify({ imageBase64, mimeType: 'image/jpeg' }),
+        });
+        ok = res.ok && Boolean(res.data?.ok);
+        json = res.data || { error: res.error };
+      } else {
+        const { getFirebaseServices } = await import('../lib/firebase');
+        const { auth } = await getFirebaseServices();
+        const token = await auth.currentUser?.getIdToken().catch(() => undefined);
+        const res = await fetch('/api/ai/visual-search', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ imageBase64, mimeType: 'image/jpeg' }),
+        });
+        json = (await res.json().catch(() => ({}))) as VisualResp;
+        ok = res.ok && Boolean(json.ok);
+      }
+      if (!ok || !json) {
+        setVisualSearchError(json?.error || 'Analyse visuelle indisponible.');
         return;
       }
       setVisualSearchResult({
@@ -351,7 +407,13 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => setVisualSearchOpen(true)}
+            onClick={() => {
+              if (!session) {
+                onRequireAuth?.();
+                return;
+              }
+              setVisualSearchOpen(true);
+            }}
             aria-label={t.market.visualSearchBtn}
             title={t.market.visualSearchBtn}
             className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 ${
@@ -499,9 +561,21 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
             )}
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
-            {filtered.map((post) => {
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+              {filtered.slice(0, visibleCount).map((post) => {
               const inCompare = compareIds.includes(post.postId);
+              const activePromoPct = getEffectivePromoPercent(post);
+              const promoCountdown =
+                activePromoPct > 0 ? formatPromoCountdown(post.promoExpiresAt) : null;
+              const hasActiveShopPromo = promos.some(
+                (pr) =>
+                  pr.active &&
+                  pr.shopId === post.shopId &&
+                  (!pr.expiresAt || Date.parse(pr.expiresAt) > Date.now()) &&
+                  (pr.targetScope === 'all' || pr.targetPostIds?.includes(post.postId))
+              );
+              const orderable = isPostOrderable(post);
               return (
                 <article
                   key={post.postId}
@@ -528,15 +602,15 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
                     </button>
 
                     <div className="absolute top-2 left-2 flex flex-col gap-1 items-start">
-                      {(post.promoPercent ||
-                        promos.some(
-                          (pr) =>
-                            pr.active &&
-                            pr.shopId === post.shopId &&
-                            (pr.targetScope === 'all' || pr.targetPostIds?.includes(post.postId))
-                        )) && (
+                      {(activePromoPct > 0 || hasActiveShopPromo) && (
                         <span className="px-2 py-0.5 rounded-md bg-black/85 border border-[#FF5A1F]/50 text-[#FF5A1F] text-[11px] font-bold">
-                          {post.promoPercent ? `-${post.promoPercent}%` : t.market.promoTag}
+                          {activePromoPct > 0 ? `-${activePromoPct}%` : t.market.promoTag}
+                          {promoCountdown ? ` · ${promoCountdown}` : ''}
+                        </span>
+                      )}
+                      {!orderable && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-950/90 border border-amber-500/40 text-amber-300 text-[10px] font-bold">
+                          {t.vendor.unavailableBadge}
                         </span>
                       )}
                       {post.isContainerArrival && (
@@ -613,6 +687,18 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
                 </article>
               );
             })}
+            </div>
+            {visibleCount < filtered.length && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((c) => c + 12)}
+                  className="min-h-[44px] px-6 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[var(--dropp-accent)] text-xs font-bold text-[var(--dropp-text)]"
+                >
+                  {t.actions.loadMore} ({filtered.length - visibleCount})
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

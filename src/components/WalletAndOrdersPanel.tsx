@@ -26,6 +26,7 @@ import type {
   AppNotification,
   DeliveryHub,
   DisputeRecord,
+  FeedPost,
   NotificationPrefs,
   OrderRecord,
   PaymentMethod,
@@ -35,7 +36,13 @@ import type {
   WithdrawalRequestRecord,
 } from '../types/dropp';
 import { uploadSignedMediaWithProgress } from '../utils/cloudinary';
-import { canBuyerCancelOrder, canBuyerDisputeOrder } from '../utils/commerce';
+import {
+  canBuyerCancelOrder,
+  canBuyerDisputeOrder,
+  isPostDeleted,
+  isPostInTombstoneWindow,
+  isPostOrderable,
+} from '../utils/commerce';
 import { formatFcfa } from '../utils/formatters';
 import { canBuy, canUseWalletAndReferral } from '../utils/permissions';
 
@@ -43,9 +50,11 @@ interface WalletAndOrdersPanelProps {
   t: DroppDictionary;
   section: 'orders' | 'wallet' | 'notifs';
   session: UserSession;
+  paymentMode?: 'sandbox' | 'live';
   isOnline: boolean;
   isPremiumShop?: boolean;
   orders: OrderRecord[];
+  posts?: FeedPost[];
   transactions: WalletTransaction[];
   withdrawalRequests: WithdrawalRequestRecord[];
   notifications: AppNotification[];
@@ -56,8 +65,16 @@ interface WalletAndOrdersPanelProps {
   onRetryOrderPayment?: (
     orderId: string,
     paymentMethod: PaymentMethod,
-    simulateMobileSuccess?: boolean
-  ) => Promise<boolean> | boolean;
+    simulateMobileSuccess?: boolean,
+    phone?: string
+  ) => Promise<{
+    ok: boolean;
+    awaitingPayment?: boolean;
+    paymentUrl?: string;
+    ussdPrompt?: string;
+    message?: string;
+    error?: string;
+  }>;
   onOpenDispute: (
     orderId: string,
     payload:
@@ -89,7 +106,14 @@ interface WalletAndOrdersPanelProps {
     amountFcfa: number,
     method: 'mtn_momo' | 'orange_money',
     phone: string
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{
+    ok: boolean;
+    awaitingPayment?: boolean;
+    paymentUrl?: string;
+    ussdPrompt?: string;
+    message?: string;
+    error?: string;
+  }>;
   onWithdraw: (
     amountFcfa: number,
     method: 'mtn_momo' | 'orange_money',
@@ -115,9 +139,11 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
   t,
   section,
   session,
+  paymentMode = 'sandbox',
   isOnline,
   isPremiumShop = false,
   orders,
+  posts = [],
   transactions,
   withdrawalRequests,
   notifications,
@@ -144,10 +170,14 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
   onSubmitAppRating,
 }) => {
   const [orderFilter, setOrderFilter] = useState<'all' | 'active' | 'delivered' | 'disputed'>('all');
+  const [ordersVisibleCount, setOrdersVisibleCount] = useState(12);
   const [confirmPinOrderId, setConfirmPinOrderId] = useState<string | null>(null);
   const [confirmPinInput, setConfirmPinInput] = useState('');
   const [confirmPinError, setConfirmPinError] = useState('');
   const [retryMethodByOrder, setRetryMethodByOrder] = useState<Record<string, PaymentMethod>>({});
+  const [retryHintByOrder, setRetryHintByOrder] = useState<
+    Record<string, { paymentUrl?: string; ussdPrompt?: string; message?: string }>
+  >({});
   const [retryingOrderId, setRetryingOrderId] = useState<string | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<OrderRecord | null>(null);
 
@@ -175,11 +205,16 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
   const [walletAmount, setWalletAmount] = useState('25000');
   const [walletMethod, setWalletMethod] = useState<'mtn_momo' | 'orange_money'>('mtn_momo');
   const [walletPhone, setWalletPhone] = useState(
-    session.savedMoMoAccounts?.[0]?.phone || '677102030'
+    session.savedMoMoAccounts?.[0]?.phone || ''
   );
   const [withdrawPin, setWithdrawPin] = useState('');
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletMsg, setWalletMsg] = useState('');
+  const [depositGatewayHint, setDepositGatewayHint] = useState<{
+    paymentUrl?: string;
+    ussdPrompt?: string;
+    message?: string;
+  } | null>(null);
 
   const [pinNewInput, setPinNewInput] = useState('');
   const [pinCurrentInput, setPinCurrentInput] = useState('');
@@ -284,7 +319,10 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
             <button
               key={f.id}
               type="button"
-              onClick={() => setOrderFilter(f.id)}
+              onClick={() => {
+                setOrderFilter(f.id);
+                setOrdersVisibleCount(12);
+              }}
               className={`min-h-[38px] px-3.5 rounded-lg text-xs font-semibold border transition-colors ${
                 orderFilter === f.id
                   ? 'bg-[var(--dropp-text)] text-[var(--dropp-bg)] border-[var(--dropp-text)]'
@@ -303,12 +341,17 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
           </div>
         ) : (
           <div className="space-y-3">
-            {filteredOrders.map((order) => {
+            {filteredOrders.slice(0, ordersVisibleCount).map((order) => {
               const showConfirm =
                 (order.status === 'delivered' || order.status === 'delivering') &&
                 order.escrowStatus === 'held';
               const showDispute = canBuyerDisputeOrder(order);
-              const showCancel = canBuyerCancelOrder(order);
+              const showCancel = canBuyerCancelOrder(order, posts);
+              const canReorderOrder = order.items.every((it) => {
+                if (it.acceptedOfferId) return true;
+                const post = posts.find((p) => p.postId === it.postId);
+                return !post || isPostOrderable(post);
+              });
 
               return (
                 <article
@@ -344,19 +387,38 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                   </div>
 
                   <div className="space-y-1.5 border-t border-b border-[var(--dropp-border)] py-2.5">
-                    {order.items.map((item) => (
+                    {order.items.map((item) => {
+                      const itemPost = posts.find((p) => p.postId === item.postId);
+                      const isDeletedItem = Boolean(
+                        itemPost && (isPostDeleted(itemPost) || isPostInTombstoneWindow(itemPost))
+                      );
+                      const isUnavailableItem = Boolean(
+                        itemPost && !isDeletedItem && !isPostOrderable(itemPost)
+                      );
+                      return (
                       <div
                         key={`${item.postId}-${item.variantId}`}
                         className="flex items-center justify-between text-xs text-[var(--dropp-text)] gap-2"
                       >
-                        <span>
-                          {item.qty}× {item.title} ({item.variantLabel})
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span>{item.qty}× {item.title} ({item.variantLabel})</span>
+                          {isDeletedItem && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#E5484D]/15 text-[#FCA5A5] text-[10px] font-semibold">
+                              {t.vendor.deletedTombstone}
+                            </span>
+                          )}
+                          {isUnavailableItem && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-semibold">
+                              {t.vendor.unavailableBadge}
+                            </span>
+                          )}
                         </span>
                         <span className="font-semibold tabular-nums shrink-0">
                           {formatFcfa(item.unitPriceFcfa * item.qty)}
                         </span>
                       </div>
-                    ))}
+                      );
+                    })}
                     <div className="flex items-center justify-between text-xs text-[var(--dropp-muted)] pt-1">
                       <span>{t.cart.shippingLabel}</span>
                       <span className="tabular-nums">{formatFcfa(order.shippingFeeFcfa)}</span>
@@ -371,58 +433,93 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                       <span>{t.cart.grandTotal}</span>
                       <span className="text-[var(--dropp-accent)] tabular-nums">{formatFcfa(order.totalFcfa)}</span>
                     </div>
-                    {(order.carrierName || order.sealCode || order.departureWeightKg || order.arrivalWeightKg) && (
+                    {(order.carrierName || order.courierName || order.sealCode || order.waybillNumber || order.deliveryProofCode) && (
                       <div className="pt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--dropp-muted)]">
                         <Truck className="w-3.5 h-3.5 text-[var(--dropp-accent)] shrink-0" aria-hidden="true" />
                         {order.carrierName && <span>Transporteur : {order.carrierName}</span>}
+                        {order.courierName && <span>· Coursier : {order.courierName} ({order.courierPhone})</span>}
+                        {order.waybillNumber && <span>· N° Bordereau : {order.waybillNumber}</span>}
                         {order.sealCode && <span>· Scellé #{order.sealCode}</span>}
-                        {order.departureWeightKg !== undefined && (
-                          <span>· Départ {order.departureWeightKg} kg</span>
-                        )}
-                        {order.arrivalWeightKg !== undefined && (
-                          <span>· Arrivée {order.arrivalWeightKg} kg</span>
+                        {order.deliveryProofCode && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold">
+                            Code réception : {order.deliveryProofCode}
+                          </span>
                         )}
                       </div>
                     )}
                   </div>
 
                   {allowBuyActions && order.status === 'awaiting_payment' && onRetryOrderPayment && (
-                    <div className="p-3 rounded-xl bg-[#F5A524]/10 border border-[#F5A524]/40 flex flex-wrap items-center gap-2">
-                      <select
-                        value={retryMethodByOrder[order.orderId] || order.paymentMethod || 'mtn_momo'}
-                        onChange={(e) =>
-                          setRetryMethodByOrder((prev) => ({
-                            ...prev,
-                            [order.orderId]: e.target.value as PaymentMethod,
-                          }))
-                        }
-                        aria-label={t.cart.paymentMethodLabel}
-                        className="min-h-[38px] px-2.5 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
-                      >
-                        <option value="mtn_momo">{t.cart.methodMtn}</option>
-                        <option value="orange_money">{t.cart.methodOrange}</option>
-                        <option value="wallet">{t.cart.methodWallet}</option>
-                      </select>
-                      <button
-                        type="button"
-                        disabled={retryingOrderId === order.orderId || !isOnline}
-                        onClick={async () => {
-                          setRetryingOrderId(order.orderId);
-                          await onRetryOrderPayment(
-                            order.orderId,
-                            retryMethodByOrder[order.orderId] || order.paymentMethod || 'mtn_momo',
-                            true
-                          );
-                          setRetryingOrderId(null);
-                        }}
-                        className="min-h-[38px] px-3.5 rounded-lg bg-[#FF5A1F] hover:bg-[#E54E19] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${retryingOrderId === order.orderId ? 'animate-spin' : ''}`}
-                          aria-hidden="true"
-                        />
-                        <span>Relancer le paiement</span>
-                      </button>
+                    <div className="p-3 rounded-xl bg-[#F5A524]/10 border border-[#F5A524]/40 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={retryMethodByOrder[order.orderId] || order.paymentMethod || 'mtn_momo'}
+                          onChange={(e) =>
+                            setRetryMethodByOrder((prev) => ({
+                              ...prev,
+                              [order.orderId]: e.target.value as PaymentMethod,
+                            }))
+                          }
+                          aria-label={t.cart.paymentMethodLabel}
+                          className="min-h-[38px] px-2.5 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+                        >
+                          <option value="mtn_momo">{t.cart.methodMtn}</option>
+                          <option value="orange_money">{t.cart.methodOrange}</option>
+                          <option value="wallet">{t.cart.methodWallet}</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={retryingOrderId === order.orderId || !isOnline}
+                          onClick={async () => {
+                            setRetryingOrderId(order.orderId);
+                            const res = await onRetryOrderPayment(
+                              order.orderId,
+                              retryMethodByOrder[order.orderId] || order.paymentMethod || 'mtn_momo',
+                              paymentMode === 'live' ? false : true
+                            );
+                            if (res.ok && res.awaitingPayment) {
+                              setRetryHintByOrder((prev) => ({
+                                ...prev,
+                                [order.orderId]: {
+                                  paymentUrl: res.paymentUrl,
+                                  ussdPrompt: res.ussdPrompt,
+                                  message: res.message,
+                                },
+                              }));
+                            }
+                            setRetryingOrderId(null);
+                          }}
+                          className="min-h-[38px] px-3.5 rounded-lg bg-[#FF5A1F] hover:bg-[#E54E19] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 ${retryingOrderId === order.orderId ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
+                          <span>Relancer le paiement</span>
+                        </button>
+                      </div>
+                      {retryHintByOrder[order.orderId] && (
+                        <div className="text-xs space-y-1.5 pt-1 border-t border-[#F5A524]/30">
+                          {retryHintByOrder[order.orderId].message && (
+                            <p className="text-[var(--dropp-text)]">{retryHintByOrder[order.orderId].message}</p>
+                          )}
+                          {retryHintByOrder[order.orderId].ussdPrompt && (
+                            <p className="font-mono text-[var(--dropp-accent)]">
+                              {retryHintByOrder[order.orderId].ussdPrompt}
+                            </p>
+                          )}
+                          {retryHintByOrder[order.orderId].paymentUrl && (
+                            <a
+                              href={retryHintByOrder[order.orderId].paymentUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex min-h-[36px] px-3 rounded-lg bg-[#FF5A1F] text-white font-bold items-center"
+                            >
+                              {t.cart.openPaymentLink}
+                            </a>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -476,11 +573,12 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                     {allowBuyActions && (
                       <button
                         type="button"
+                        disabled={!canReorderOrder}
                         onClick={() => {
                           onReorder(order);
                           onOpenCart();
                         }}
-                        className="min-h-[40px] px-3.5 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] text-[var(--dropp-text)] text-xs font-semibold inline-flex items-center gap-1.5"
+                        className="min-h-[40px] px-3.5 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] text-[var(--dropp-text)] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45"
                       >
                         <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>{t.orders.reorderBtn}</span>
@@ -819,6 +917,15 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                 </article>
               );
             })}
+            {ordersVisibleCount < filteredOrders.length && (
+              <button
+                type="button"
+                onClick={() => setOrdersVisibleCount((c) => c + 12)}
+                className="w-full min-h-[42px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[var(--dropp-accent)] text-xs font-bold text-[var(--dropp-text)]"
+              >
+                {t.actions.loadMore} ({filteredOrders.length - ordersVisibleCount})
+              </button>
+            )}
           </div>
         )}
 
@@ -916,6 +1023,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
 
     const handleDeposit = async () => {
       setWalletMsg('');
+      setDepositGatewayHint(null);
       if (!isOnline) {
         setWalletMsg(t.network.offlineOrderBlocked);
         return;
@@ -927,6 +1035,15 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
       setWalletBusy(true);
       const res = await onDeposit(parsedAmt, walletMethod, walletPhone.trim());
       setWalletBusy(false);
+      if (res.ok && res.awaitingPayment) {
+        setDepositGatewayHint({
+          paymentUrl: res.paymentUrl,
+          ussdPrompt: res.ussdPrompt,
+          message: res.message,
+        });
+        setWalletMsg(res.message || t.cart.livePaymentPendingDesc);
+        return;
+      }
       setWalletMsg(
         res.ok
           ? `${t.wallet.txDeposit} (+${formatFcfa(parsedAmt)})`
@@ -1099,7 +1216,27 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
             </button>
           </div>
 
-          <p className="text-[11px] text-[var(--dropp-muted)]">{t.wallet.simulatedNotice}</p>
+          {paymentMode === 'sandbox' && (
+            <p className="text-[11px] text-[var(--dropp-muted)]">{t.wallet.simulatedNotice}</p>
+          )}
+
+          {depositGatewayHint && (
+            <div className="p-3 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-accent)]/50 text-xs space-y-2">
+              {depositGatewayHint.ussdPrompt && (
+                <p className="font-mono text-[var(--dropp-accent)]">{depositGatewayHint.ussdPrompt}</p>
+              )}
+              {depositGatewayHint.paymentUrl && (
+                <a
+                  href={depositGatewayHint.paymentUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-[38px] px-4 rounded-xl bg-[#FF5A1F] text-white font-bold items-center"
+                >
+                  {t.cart.openPaymentLink}
+                </a>
+              )}
+            </div>
+          )}
 
           {walletMsg && (
             <p className="text-xs font-medium text-[#9A5B00] dark:text-[#F5A524]">{walletMsg}</p>
@@ -1247,7 +1384,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                 type="tel"
                 value={momoPhoneInput}
                 onChange={(e) => setMomoPhoneInput(e.target.value)}
-                placeholder="677001122"
+                placeholder="6XXXXXXXX"
                 aria-label="Numéro MoMo à enregistrer"
                 className="min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
               />

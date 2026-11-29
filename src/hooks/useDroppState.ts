@@ -33,7 +33,6 @@ import type {
   VendorPromo,
   WalletTransaction,
   WithdrawalRequestRecord,
-  WorkshopStaffMember,
 } from '../types/dropp';
 import {
   enqueueOfflineAction,
@@ -44,6 +43,9 @@ import {
   canBuyerCancelOrder,
   canBuyerDisputeOrder,
   canReducePostPrice,
+  computeReducedTiers,
+  isPostOrderable,
+  recalculateCartPostTiers,
 } from '../utils/commerce';
 import {
   canBuy,
@@ -181,7 +183,6 @@ function normalizeShopDoc(raw: Record<string, unknown>, id: string): ShopProfile
     pinnedPostId: typeof raw.pinnedPostId === 'string' ? raw.pinnedPostId : undefined,
     warehouses: Array.isArray(raw.warehouses) ? (raw.warehouses as ShopWarehouse[]) : undefined,
     partnerCarriers: Array.isArray(raw.partnerCarriers) ? (raw.partnerCarriers as string[]) : undefined,
-    staffMembers: Array.isArray(raw.staffMembers) ? (raw.staffMembers as WorkshopStaffMember[]) : undefined,
     waybillPinRequired: typeof raw.waybillPinRequired === 'boolean' ? raw.waybillPinRequired : undefined,
     rccmNumber: typeof raw.rccmNumber === 'string' ? raw.rccmNumber : undefined,
     niuNumber: typeof raw.niuNumber === 'string' ? raw.niuNumber : undefined,
@@ -217,24 +218,30 @@ function normalizePostDoc(raw: Record<string, unknown>, id: string): FeedPost {
     galleryUrls: Array.isArray(raw.galleryUrls) ? (raw.galleryUrls as string[]) : undefined,
     priceFcfa: Number(raw.priceFcfa || 0),
     promoPercent: typeof raw.promoPercent === 'number' ? raw.promoPercent : undefined,
+    promoExpiresAt: typeof raw.promoExpiresAt === 'string' ? raw.promoExpiresAt : undefined,
     moq: Math.max(1, Number(raw.moq || 1)),
     samplePriceFcfa: typeof raw.samplePriceFcfa === 'number' ? raw.samplePriceFcfa : undefined,
     hasSample: Boolean(raw.hasSample || typeof raw.samplePriceFcfa === 'number'),
+    isAvailable: raw.isAvailable !== false,
     isContainerArrival: Boolean(raw.isContainerArrival),
     containerRef: typeof raw.containerRef === 'string' ? raw.containerRef : undefined,
     arrivalWindow: typeof raw.arrivalWindow === 'string' ? raw.arrivalWindow : undefined,
     tiers: Array.isArray(raw.tiers) ? (raw.tiers as FeedPost['tiers']) : [],
     variants: Array.isArray(raw.variants) && raw.variants.length > 0
       ? (raw.variants as FeedPost['variants'])
-      : [{ id: 'v1', label: 'Standard', stock: 20, priceDeltaFcfa: 0 }],
+      : [{ id: 'v1', label: 'Standard', priceDeltaFcfa: 0 }],
     specs: Array.isArray(raw.specs) ? (raw.specs as FeedPost['specs']) : [],
     likesCount: Number(raw.likesCount || 0),
     commentsCount: Number(raw.commentsCount || 0),
     bookmarksCount: Number(raw.bookmarksCount || 0),
     sharesCount: Number(raw.sharesCount || 0),
+    viewsCount: Number(raw.viewsCount || 0),
+    salesCount: Number(raw.salesCount || 0),
     rating: Number(raw.rating || 5),
     status: (raw.status as FeedPost['status']) || 'published',
+    rejectionReason: typeof raw.rejectionReason === 'string' ? raw.rejectionReason : undefined,
     moderationTags: Array.isArray(raw.moderationTags) ? (raw.moderationTags as string[]) : undefined,
+    archivedAt: typeof raw.archivedAt === 'string' ? raw.archivedAt : undefined,
     deletedAt: typeof raw.deletedAt === 'string' ? raw.deletedAt : undefined,
     tombstoneUntil: typeof raw.tombstoneUntil === 'string' ? raw.tombstoneUntil : undefined,
     createdAt: toIsoString(raw.createdAt),
@@ -268,9 +275,12 @@ function normalizeOrderDoc(raw: Record<string, unknown>, id: string): OrderRecor
     deliveryNeighborhood: String(raw.deliveryNeighborhood || 'Akwa'),
     deliveryPhone: String(raw.deliveryPhone || ''),
     carrierName: typeof raw.carrierName === 'string' ? raw.carrierName : undefined,
+    courierName: typeof raw.courierName === 'string' ? raw.courierName : undefined,
+    courierPhone: typeof raw.courierPhone === 'string' ? raw.courierPhone : undefined,
+    deliveryProofCode: typeof raw.deliveryProofCode === 'string' ? raw.deliveryProofCode : undefined,
     sealCode: typeof raw.sealCode === 'string' ? raw.sealCode : undefined,
-    departureWeightKg: typeof raw.departureWeightKg === 'number' ? raw.departureWeightKg : undefined,
-    arrivalWeightKg: typeof raw.arrivalWeightKg === 'number' ? raw.arrivalWeightKg : undefined,
+    waybillNumber: typeof raw.waybillNumber === 'string' ? raw.waybillNumber : undefined,
+    waybillPhotoUrl: typeof raw.waybillPhotoUrl === 'string' ? raw.waybillPhotoUrl : undefined,
     createdAt: toIsoString(raw.createdAt),
     deliveredAt: raw.deliveredAt ? toIsoString(raw.deliveredAt) : undefined,
     rated: Boolean(raw.rated),
@@ -432,6 +442,21 @@ export function useDroppState(isOnline: boolean) {
   const [profileLoading, setProfileLoading] = useState<boolean>(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [paymentMode, setPaymentMode] = useState<'sandbox' | 'live'>('sandbox');
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/health')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { paymentMode?: string } | null) => {
+        if (!active || !data) return;
+        setPaymentMode(data.paymentMode === 'live' ? 'live' : 'sandbox');
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const storageScope = session?.uid || firebaseUid || 'guest';
   const [cartItems, setCartItems] = useState<LocalCartPreviewItem[]>(() =>
@@ -1725,6 +1750,8 @@ export function useDroppState(isOnline: boolean) {
     })();
   }, [isOnline, offlineQueue, session, storageScope, syncQueueItemToFirestore]);
 
+  const viewedPostsSessionRef = useRef<Set<string>>(new Set());
+
   const recordViewedPost = useCallback(
     (postId: string) => {
       setRecentlyViewedIds((prev) => {
@@ -1732,9 +1759,30 @@ export function useDroppState(isOnline: boolean) {
         writeStorageJson(userRecentKey(storageScope), next);
         return next;
       });
+      if (!viewedPostsSessionRef.current.has(postId) && navigator.onLine) {
+        viewedPostsSessionRef.current.add(postId);
+        void fetch('/api/commerce/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'record_post_engagement', postId, kind: 'view' }),
+        }).catch(() => undefined);
+      }
     },
     [storageScope]
   );
+
+  const recordPostShare = useCallback((postId: string) => {
+    setPosts((prev) =>
+      prev.map((p) => (p.postId === postId ? { ...p, sharesCount: p.sharesCount + 1 } : p))
+    );
+    if (navigator.onLine) {
+      void fetch('/api/commerce/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'record_post_engagement', postId, kind: 'share' }),
+      }).catch(() => undefined);
+    }
+  }, []);
 
   const toggleLike = useCallback(
     (postId: string, forceLike?: boolean) => {
@@ -2052,27 +2100,29 @@ export function useDroppState(isOnline: boolean) {
         } else {
           next = [...prev, item];
         }
+        next = recalculateCartPostTiers(next, posts);
         writeStorageJson(userCartKey(storageScope), next);
         return next;
       });
     },
-    [session, storageScope]
+    [posts, session, storageScope]
   );
 
   const updateCartItemQty = useCallback(
     (postId: string, variantId: string, nextQty: number) => {
       setCartItems((prev) => {
-        const next =
+        const rawNext =
           nextQty <= 0
             ? prev.filter((x) => !(x.postId === postId && x.variantId === variantId))
             : prev.map((x) =>
                 x.postId === postId && x.variantId === variantId ? { ...x, qty: nextQty } : x
               );
+        const next = recalculateCartPostTiers(rawNext, posts);
         writeStorageJson(userCartKey(storageScope), next);
         return next;
       });
     },
-    [storageScope]
+    [posts, storageScope]
   );
 
   const clearCart = useCallback(() => {
@@ -2116,6 +2166,7 @@ export function useDroppState(isOnline: boolean) {
 
       const res = await callApiWithAuth<{
         ok?: boolean;
+        awaitingPayment?: boolean;
         globalOrderId?: string;
         orderCount?: number;
         message?: string;
@@ -2130,13 +2181,12 @@ export function useDroppState(isOnline: boolean) {
             variantId: item.variantId,
             qty: item.qty,
             isSample: Boolean(item.isSample),
-            weightKg: item.weightKg ?? 0,
             acceptedOfferId: item.acceptedOfferId,
             conversationId: item.conversationId,
             rfqId: item.rfqId,
           })),
           paymentMethod: params.paymentMethod,
-          simulateMobileSuccess: params.simulateMobileSuccess,
+          simulateMobileSuccess: paymentMode === 'live' ? false : params.simulateMobileSuccess,
           deliveryCity: params.deliveryCity.trim(),
           deliveryNeighborhood: params.deliveryNeighborhood.trim(),
           deliveryPhone: params.deliveryPhone.trim(),
@@ -2146,13 +2196,20 @@ export function useDroppState(isOnline: boolean) {
 
       if (res.ok && res.data?.ok) {
         clearCart();
-        pushNotification(
-          'orders',
-          `Commande ${res.data.globalOrderId || ''} confirmée`,
-          `${res.data.orderCount || 1} sous-commande(s) enregistrée(s) en séquestre.`,
-          'profile'
-        );
-        return { ok: true, globalOrderId: res.data.globalOrderId };
+        const awaiting = Boolean(res.data.awaitingPayment);
+        if (!awaiting) {
+          pushNotification(
+            'orders',
+            `Commande ${res.data.globalOrderId || ''} confirmée`,
+            `${res.data.orderCount || 1} sous-commande(s) enregistrée(s) en séquestre.`,
+            'profile'
+          );
+        }
+        return {
+          ok: true,
+          awaitingPayment: awaiting,
+          globalOrderId: res.data.globalOrderId,
+        };
       }
 
       if (res.status === 402) {
@@ -2171,46 +2228,90 @@ export function useDroppState(isOnline: boolean) {
       if (res.error) setActionError(res.error);
       return { ok: false, reason: 'server_error' as const };
     },
-    [callApiWithAuth, cartItems, clearCart, isOnline, pushNotification, session]
+    [callApiWithAuth, cartItems, clearCart, isOnline, paymentMode, pushNotification, session]
   );
 
   const retryOrderPayment = useCallback(
     async (
       orderId: string,
       paymentMethod: PaymentMethod,
-      simulateMobileSuccess = true
-    ): Promise<boolean> => {
-      if (!session || !isOnline || !canBuy(session)) return false;
+      simulateMobileSuccess = true,
+      phone?: string
+    ): Promise<{
+      ok: boolean;
+      awaitingPayment?: boolean;
+      paymentUrl?: string;
+      ussdPrompt?: string;
+      message?: string;
+      error?: string;
+    }> => {
+      if (!session || !isOnline || !canBuy(session)) {
+        return { ok: false, error: 'Action indisponible.' };
+      }
+      if (paymentMode === 'live' && paymentMethod !== 'wallet') {
+        const order = orders.find((o) => o.orderId === orderId);
+        const targetPhone = phone?.trim() || order?.deliveryPhone || session.savedMoMoAccounts?.[0]?.phone || '';
+        if (targetPhone.length < 8) {
+          const msg = 'Renseignez un numéro Mobile Money valide (≥ 8 chiffres).';
+          setActionError(msg);
+          return { ok: false, error: msg };
+        }
+        const gwRes = await callApiWithAuth<{
+          ok?: boolean;
+          paymentUrl?: string;
+          ussdPrompt?: string;
+          message?: string;
+        }>('/api/payments/momo', {
+          method: 'POST',
+          body: JSON.stringify({
+            purpose: 'order',
+            method: paymentMethod,
+            phone: targetPhone,
+            orderRef: orderId,
+          }),
+        });
+        if (!gwRes.ok) {
+          if (gwRes.error) setActionError(gwRes.error);
+          return { ok: false, error: gwRes.error };
+        }
+        return {
+          ok: true,
+          awaitingPayment: true,
+          paymentUrl: gwRes.data?.paymentUrl,
+          ussdPrompt: gwRes.data?.ussdPrompt,
+          message: gwRes.data?.message,
+        };
+      }
       const res = await callApiWithAuth('/api/commerce/action', {
         method: 'POST',
         body: JSON.stringify({
           action: 'retry_order_payment',
           orderId,
           paymentMethod,
-          simulateMobileSuccess,
+          simulateMobileSuccess: paymentMode === 'live' ? false : simulateMobileSuccess,
         }),
       });
       if (!res.ok) {
         if (res.error) setActionError(res.error);
-        return false;
+        return { ok: false, error: res.error };
       }
-      return true;
+      return { ok: true };
     },
-    [callApiWithAuth, isOnline, session]
+    [callApiWithAuth, isOnline, orders, paymentMode, session]
   );
 
   // Order lifecycle -> server transactions (/api/commerce/action)
   const cancelOrder = useCallback(
     async (orderId: string) => {
       const target = orders.find((o) => o.orderId === orderId);
-      if (!target || !canBuyerCancelOrder(target) || !canBuy(session)) return;
+      if (!target || !canBuyerCancelOrder(target, posts) || !canBuy(session)) return;
       const res = await callApiWithAuth('/api/commerce/action', {
         method: 'POST',
         body: JSON.stringify({ action: 'cancel_order', orderId }),
       });
       if (!res.ok && res.error) setActionError(res.error);
     },
-    [callApiWithAuth, orders, session]
+    [callApiWithAuth, orders, posts, session]
   );
 
   const confirmOrderDelivery = useCallback(
@@ -2322,11 +2423,20 @@ export function useDroppState(isOnline: boolean) {
   const reorderItems = useCallback(
     (order: OrderRecord) => {
       if (!canBuy(session)) return;
-      for (const item of order.items) {
+      const orderableItems = order.items.filter((item) => {
+        if (item.acceptedOfferId) return true;
+        const p = posts.find((post) => post.postId === item.postId);
+        return p ? isPostOrderable(p) : false;
+      });
+      if (orderableItems.length === 0) {
+        setActionError('Produit supprimé ou indisponible : impossible de recommander.');
+        return;
+      }
+      for (const item of orderableItems) {
         addToCartPreview(item);
       }
     },
-    [addToCartPreview, session]
+    [addToCartPreview, posts, session]
   );
 
   const updateOrderStatusByVendor = useCallback(
@@ -2383,8 +2493,10 @@ export function useDroppState(isOnline: boolean) {
     async (payload: {
       method: 'mtn_momo' | 'orange_money';
       phone: string;
-      amountFcfa: number;
+      amountFcfa?: number;
       orderRef?: string;
+      purpose?: 'order' | 'wallet_deposit' | 'premium';
+      plan?: 'monthly' | 'semiannual' | 'annual';
     }) => {
       if (!session || !isOnline || isAdminUser(session)) {
         return { ok: false, error: 'Action indisponible hors ligne ou sur ce compte.' };
@@ -2414,9 +2526,43 @@ export function useDroppState(isOnline: boolean) {
       amountFcfa: number,
       method: 'mtn_momo' | 'orange_money',
       phone: string
-    ): Promise<{ ok: boolean; error?: string }> => {
+    ): Promise<{
+      ok: boolean;
+      awaitingPayment?: boolean;
+      paymentUrl?: string;
+      ussdPrompt?: string;
+      message?: string;
+      error?: string;
+    }> => {
       if (!session || !isOnline || isAdminUser(session)) {
         return { ok: false, error: 'Action indisponible hors ligne ou sur ce compte.' };
+      }
+      if (paymentMode === 'live') {
+        const gwRes = await callApiWithAuth<{
+          ok?: boolean;
+          paymentUrl?: string;
+          ussdPrompt?: string;
+          message?: string;
+        }>('/api/payments/momo', {
+          method: 'POST',
+          body: JSON.stringify({
+            purpose: 'wallet_deposit',
+            amountFcfa,
+            method,
+            phone,
+          }),
+        });
+        if (!gwRes.ok) {
+          if (gwRes.error) setActionError(gwRes.error);
+          return { ok: false, error: gwRes.error };
+        }
+        return {
+          ok: true,
+          awaitingPayment: true,
+          paymentUrl: gwRes.data?.paymentUrl,
+          ussdPrompt: gwRes.data?.ussdPrompt,
+          message: gwRes.data?.message,
+        };
       }
       const res = await callApiWithAuth<{ availableFcfa?: number }>('/api/commerce/action', {
         method: 'POST',
@@ -2434,7 +2580,7 @@ export function useDroppState(isOnline: boolean) {
       }
       return { ok: true };
     },
-    [callApiWithAuth, isOnline, session]
+    [callApiWithAuth, isOnline, paymentMode, session]
   );
 
   const withdrawFromWallet = useCallback(
@@ -2983,7 +3129,10 @@ export function useDroppState(isOnline: boolean) {
       galleryUrls?: string[];
       priceFcfa: number;
       moq: number;
+      tiers?: FeedPost['tiers'];
+      variants?: FeedPost['variants'];
       promoPercent?: number;
+      promoExpiresAt?: string;
       hasSample?: boolean;
       samplePriceFcfa?: number;
       isContainerArrival?: boolean;
@@ -3002,6 +3151,27 @@ export function useDroppState(isOnline: boolean) {
         return false;
       }
       const postId = `post-${Date.now().toString().slice(-6)}`;
+      const normalizedTiers =
+        payload.tiers && payload.tiers.length > 0
+          ? payload.tiers
+          : [
+              { minQty: payload.moq, maxQty: payload.moq * 3 - 1, unitPriceFcfa: payload.priceFcfa },
+              {
+                minQty: payload.moq * 3,
+                maxQty: null,
+                unitPriceFcfa: Math.round(payload.priceFcfa * 0.85),
+              },
+            ];
+      const normalizedVariants =
+        payload.variants && payload.variants.length > 0
+          ? payload.variants.map((v, idx) => ({
+              id: v.id || `v${idx + 1}`,
+              label: v.label.trim() || `Option ${idx + 1}`,
+              priceDeltaFcfa: Number(v.priceDeltaFcfa || 0),
+              ...(v.colorHex ? { colorHex: v.colorHex } : {}),
+            }))
+          : [{ id: 'v1', label: 'Standard', priceDeltaFcfa: 0 }];
+      const nextStatus: FeedPost['status'] = myShop.isCertified ? 'published' : 'pending';
       try {
         const [{ db }, { doc, setDoc, serverTimestamp }] = await Promise.all([
           getFirebaseServices(),
@@ -3027,22 +3197,18 @@ export function useDroppState(isOnline: boolean) {
           moq: payload.moq,
           samplePriceFcfa: payload.samplePriceFcfa ?? Math.round(payload.priceFcfa * 1.25),
           hasSample: payload.hasSample !== false,
-          tiers: [
-            { minQty: payload.moq, maxQty: payload.moq * 3 - 1, unitPriceFcfa: payload.priceFcfa },
-            {
-              minQty: payload.moq * 3,
-              maxQty: null,
-              unitPriceFcfa: Math.round(payload.priceFcfa * 0.85),
-            },
-          ],
-          variants: [{ id: 'v1', label: 'Standard', stock: 50, priceDeltaFcfa: 0 }],
+          isAvailable: true,
+          tiers: normalizedTiers,
+          variants: normalizedVariants,
           specs: [{ label: 'Disponibilité', value: `${myShop.city} · Expédition 24 h` }],
           likesCount: 0,
           commentsCount: 0,
           bookmarksCount: 0,
           sharesCount: 0,
+          viewsCount: 0,
+          salesCount: 0,
           rating: 5.0,
-          status: 'published',
+          status: nextStatus,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
@@ -3051,6 +3217,9 @@ export function useDroppState(isOnline: boolean) {
         }
         if (payload.promoPercent) {
           docData.promoPercent = payload.promoPercent;
+          if (payload.promoExpiresAt) {
+            docData.promoExpiresAt = payload.promoExpiresAt;
+          }
         }
         if (payload.isContainerArrival) {
           docData.isContainerArrival = true;
@@ -3058,7 +3227,9 @@ export function useDroppState(isOnline: boolean) {
           if (payload.arrivalWindow) docData.arrivalWindow = payload.arrivalWindow.trim();
         }
         await setDoc(doc(db, 'posts', postId), docData);
-        pushNotification('following', `Nouveau produit · ${myShop.name}`, payload.title.trim(), 'feed', postId);
+        if (nextStatus === 'published') {
+          pushNotification('following', `Nouveau produit · ${myShop.name}`, payload.title.trim(), 'feed', postId);
+        }
         return true;
       } catch (err) {
         setActionError(err instanceof Error ? err.message : 'Échec de publication du produit.');
@@ -3076,7 +3247,10 @@ export function useDroppState(isOnline: boolean) {
         setActionError('Le prix ne peut être modifié qu’à la baisse (minimum 500 FCFA).');
         return false;
       }
-      const res = await callApiWithAuth('/api/commerce/action', {
+      const res = await callApiWithAuth<{
+        tiers?: FeedPost['tiers'];
+        samplePriceFcfa?: number;
+      }>('/api/commerce/action', {
         method: 'POST',
         body: JSON.stringify({ action: 'reduce_post_price', postId, newPriceFcfa }),
       });
@@ -3084,9 +3258,89 @@ export function useDroppState(isOnline: boolean) {
         if (res.error) setActionError(res.error);
         return false;
       }
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.postId === postId
+            ? {
+                ...p,
+                priceFcfa: newPriceFcfa,
+                tiers: res.data?.tiers || computeReducedTiers(p.tiers, p.priceFcfa, newPriceFcfa),
+                samplePriceFcfa:
+                  res.data?.samplePriceFcfa !== undefined
+                    ? res.data.samplePriceFcfa
+                    : p.samplePriceFcfa,
+              }
+            : p
+        )
+      );
       return true;
     },
     [callApiWithAuth, posts, session]
+  );
+
+  const updateVendorPostDetails = useCallback(
+    async (postId: string, description: string): Promise<boolean> => {
+      if (!session || !canPublishPostOrStory(session)) return false;
+      const res = await callApiWithAuth<{ description?: string }>('/api/commerce/action', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'update_post_details', postId, description }),
+      });
+      if (!res.ok) {
+        if (res.error) setActionError(res.error);
+        return false;
+      }
+      setPosts((prev) =>
+        prev.map((p) => (p.postId === postId ? { ...p, description: description.trim() } : p))
+      );
+      return true;
+    },
+    [callApiWithAuth, session]
+  );
+
+  const toggleVendorPostAvailability = useCallback(
+    async (postId: string, isAvailable: boolean): Promise<boolean> => {
+      if (!session || !canPublishPostOrStory(session)) return false;
+      const res = await callApiWithAuth('/api/commerce/action', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'toggle_post_availability', postId, isAvailable }),
+      });
+      if (!res.ok) {
+        if (res.error) setActionError(res.error);
+        return false;
+      }
+      setPosts((prev) =>
+        prev.map((p) => (p.postId === postId ? { ...p, isAvailable } : p))
+      );
+      return true;
+    },
+    [callApiWithAuth, session]
+  );
+
+  const archiveVendorPost = useCallback(
+    async (postId: string, archived: boolean): Promise<boolean> => {
+      if (!session || !canPublishPostOrStory(session)) return false;
+      const res = await callApiWithAuth<{ status?: FeedPost['status'] }>('/api/commerce/action', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'archive_post', postId, archived }),
+      });
+      if (!res.ok) {
+        if (res.error) setActionError(res.error);
+        return false;
+      }
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.postId === postId
+            ? {
+                ...p,
+                status: res.data?.status || (archived ? 'archived' : 'published'),
+                archivedAt: archived ? new Date().toISOString() : undefined,
+              }
+            : p
+        )
+      );
+      return true;
+    },
+    [callApiWithAuth, session]
   );
 
   const softDeletePost = useCallback(
@@ -3128,15 +3382,12 @@ export function useDroppState(isOnline: boolean) {
     [callApiWithAuth, session]
   );
 
-  const activatePremium = useCallback(
-    async (
-      plan: 'monthly' | 'semiannual' | 'annual',
-      paymentMethod: PaymentMethod
-    ): Promise<boolean> => {
+  const deactivatePromo = useCallback(
+    async (promoId?: string, postId?: string): Promise<boolean> => {
       if (!session || !canPublishPostOrStory(session)) return false;
       const res = await callApiWithAuth('/api/commerce/action', {
         method: 'POST',
-        body: JSON.stringify({ action: 'activate_premium', plan, paymentMethod }),
+        body: JSON.stringify({ action: 'deactivate_promo', promoId, postId }),
       });
       if (!res.ok) {
         if (res.error) setActionError(res.error);
@@ -3147,6 +3398,52 @@ export function useDroppState(isOnline: boolean) {
     [callApiWithAuth, session]
   );
 
+  const activatePremium = useCallback(
+    async (
+      plan: 'monthly' | 'semiannual' | 'annual',
+      paymentMethod: PaymentMethod,
+      phone?: string
+    ): Promise<boolean> => {
+      if (!session || !canPublishPostOrStory(session)) return false;
+      if (paymentMode === 'live' && paymentMethod !== 'wallet') {
+        const targetPhone = phone?.trim() || session.savedMoMoAccounts?.[0]?.phone || '';
+        if (targetPhone.length < 8) {
+          setActionError('Enregistrez un numéro Mobile Money valide dans votre Portefeuille avant de souscrire en mode LIVE.');
+          return false;
+        }
+        const gwRes = await callApiWithAuth<{
+          ok?: boolean;
+          paymentUrl?: string;
+          ussdPrompt?: string;
+          message?: string;
+        }>('/api/payments/momo', {
+          method: 'POST',
+          body: JSON.stringify({
+            purpose: 'premium',
+            plan,
+            method: paymentMethod,
+            phone: targetPhone,
+          }),
+        });
+        if (!gwRes.ok) {
+          if (gwRes.error) setActionError(gwRes.error);
+          return false;
+        }
+        return true;
+      }
+      const res = await callApiWithAuth('/api/commerce/action', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'activate_premium', plan, paymentMethod }),
+      });
+      if (!res.ok) {
+        if (res.error) setActionError(res.error);
+        return false;
+      }
+      return true;
+    },
+    [callApiWithAuth, paymentMode, session]
+  );
+
   const updateShopSettings = useCallback(
     async (payload: {
       name?: string;
@@ -3155,7 +3452,6 @@ export function useDroppState(isOnline: boolean) {
       pinnedPostId?: string;
       warehouses?: ShopWarehouse[];
       partnerCarriers?: string[];
-      staffMembers?: WorkshopStaffMember[];
       waybillPinRequired?: boolean;
     }): Promise<boolean> => {
       if (!session || session.role !== 'vendor') return false;
@@ -3675,7 +3971,10 @@ export function useDroppState(isOnline: boolean) {
     retryProfileLoad,
     actionError,
     clearActionError,
+    paymentMode,
+    callApiWithAuth,
     recordViewedPost,
+    recordPostShare,
     toggleLike,
     toggleBookmark,
     toggleFollowShop,
@@ -3712,8 +4011,12 @@ export function useDroppState(isOnline: boolean) {
     submitVendorKyc,
     publishVendorPost,
     reducePostPrice,
+    updateVendorPostDetails,
+    toggleVendorPostAvailability,
+    archiveVendorPost,
     softDeletePost,
     createPromo,
+    deactivatePromo,
     activatePremium,
     updateShopSettings,
     submitCertDossier,

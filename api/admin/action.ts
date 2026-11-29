@@ -39,7 +39,7 @@ export default async function handler(req: any, res: any) {
     const writeAuditLog = async (
       entry: {
         action: string;
-        targetType: 'user' | 'shop' | 'kyc' | 'post' | 'dispute' | 'withdrawal' | 'settings' | 'container';
+        targetType: 'user' | 'shop' | 'kyc' | 'post' | 'dispute' | 'withdrawal' | 'settings' | 'container' | 'location';
         targetId: string;
         details: string;
       }
@@ -923,12 +923,92 @@ export default async function handler(req: any, res: any) {
       return;
     }
 
+    if (action === 'save_delivery_location') {
+      const locationId = String(body.locationId || `LOC-${Date.now().toString().slice(-6)}`).trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64);
+      const name = String(body.name || '').trim().slice(0, 90);
+      const validCities = ['Douala', 'Yaoundé', 'Bafoussam', 'Garoua', 'Bamenda'];
+      const city = validCities.includes(String(body.city || '')) ? String(body.city) : 'Douala';
+      const neighborhood = String(body.neighborhood || '').trim().slice(0, 80);
+      const landmark = String(body.landmark || '').trim().slice(0, 140);
+      const type = body.type === 'agence' ? 'agence' : 'relais';
+      const validCarriers = ['coursier', 'finexs', 'danay', 'touristique', 'retrait_depot'];
+      const carrierIds = Array.isArray(body.carrierIds)
+        ? body.carrierIds.map((c) => String(c)).filter((c) => validCarriers.includes(c))
+        : [];
+      const active = body.active !== false;
+      const rawLat = body.lat !== undefined && body.lat !== '' && body.lat !== null ? Number(body.lat) : undefined;
+      const rawLng = body.lng !== undefined && body.lng !== '' && body.lng !== null ? Number(body.lng) : undefined;
+      const hasValidCoords =
+        rawLat !== undefined &&
+        rawLng !== undefined &&
+        Number.isFinite(rawLat) &&
+        Number.isFinite(rawLng) &&
+        rawLat >= -90 &&
+        rawLat <= 90 &&
+        rawLng >= -180 &&
+        rawLng <= 180;
+
+      if (!name || name.length < 2 || !neighborhood || neighborhood.length < 2) {
+        res.status(400).json({ error: 'Nom du lieu et quartier requis.' });
+        return;
+      }
+
+      const locData: Record<string, unknown> = {
+        locationId,
+        name,
+        city,
+        neighborhood,
+        landmark: landmark || neighborhood,
+        type,
+        carrierIds,
+        active,
+        updatedAt: now,
+      };
+      if (hasValidCoords) {
+        locData.lat = Number(rawLat!.toFixed(6));
+        locData.lng = Number(rawLng!.toFixed(6));
+      }
+      const locRef = db.collection('deliveryLocations').doc(locationId);
+      const existingLoc = await locRef.get();
+      if (!existingLoc.exists) {
+        locData.createdAt = now;
+      }
+      await locRef.set(locData, { merge: true });
+
+      await writeAuditLog({
+        action: existingLoc.exists ? 'Lieu de livraison mis à jour' : 'Lieu de livraison ajouté',
+        targetType: 'location',
+        targetId: locationId,
+        details: `${name} (${city} · ${neighborhood} · ${type})`,
+      });
+
+      res.status(200).json({ ok: true, locationId });
+      return;
+    }
+
+    if (action === 'delete_delivery_location') {
+      const locationId = String(body.locationId || '').trim();
+      if (!locationId) {
+        res.status(400).json({ error: 'locationId requis.' });
+        return;
+      }
+      await db.collection('deliveryLocations').doc(locationId).delete();
+      await writeAuditLog({
+        action: 'Lieu de livraison supprimé',
+        targetType: 'location',
+        targetId: locationId,
+        details: locationId,
+      });
+      res.status(200).json({ ok: true, locationId });
+      return;
+    }
+
     if (action === 'update_settings') {
       const settingsRef = db.collection('platformConfig').doc('settings');
       const currentSnap = await settingsRef.get();
       const current = (currentSnap.data() as Record<string, unknown> | undefined) || {};
 
-      let commissionPercent = Number(current.commissionPercent ?? 3.5);
+      let commissionPercent = Number(current.commissionPercent ?? 5);
       if (body.commissionPercent !== undefined) {
         const parsed = Number(body.commissionPercent);
         if (!Number.isFinite(parsed) || parsed < 0 || parsed > 30) {
@@ -938,14 +1018,18 @@ export default async function handler(req: any, res: any) {
         commissionPercent = Math.round(parsed * 10) / 10;
       }
 
+      const certifiedCommissionPercent =
+        body.certifiedCommissionPercent !== undefined
+          ? Math.round(Math.max(0, Math.min(30, Number(body.certifiedCommissionPercent))) * 10) / 10
+          : Number(current.certifiedCommissionPercent ?? 3.5);
       const premiumCommissionPercent =
         body.premiumCommissionPercent !== undefined
-          ? Math.max(0, Math.min(30, Number(body.premiumCommissionPercent)))
+          ? Math.round(Math.max(0, Math.min(30, Number(body.premiumCommissionPercent))) * 10) / 10
           : Number(current.premiumCommissionPercent ?? 2);
       const officialCommissionPercent =
         body.officialCommissionPercent !== undefined
-          ? Math.max(0, Math.min(30, Number(body.officialCommissionPercent)))
-          : Number(current.officialCommissionPercent ?? 0);
+          ? Math.round(Math.max(0, Math.min(30, Number(body.officialCommissionPercent))) * 10) / 10
+          : Number(current.officialCommissionPercent ?? 2);
       const autoEscrowHours =
         body.autoEscrowHours !== undefined
           ? Math.max(12, Math.min(240, Number(body.autoEscrowHours)))
@@ -990,6 +1074,7 @@ export default async function handler(req: any, res: any) {
 
       const nextSettings = {
         commissionPercent,
+        certifiedCommissionPercent,
         premiumCommissionPercent,
         officialCommissionPercent,
         autoEscrowHours,
@@ -1006,7 +1091,7 @@ export default async function handler(req: any, res: any) {
         action: 'Paramètres plateforme mis à jour',
         targetType: 'settings',
         targetId: 'settings',
-        details: `Com. Standard ${commissionPercent}% · Premium ${premiumCommissionPercent}% · Délai séquestre ${autoEscrowHours}h`,
+        details: `Com. Standard ${commissionPercent}% · Certifié ${certifiedCommissionPercent}% · Premium ${premiumCommissionPercent}% · Délai séquestre ${autoEscrowHours}h`,
       });
 
       res.status(200).json({

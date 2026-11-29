@@ -87,10 +87,20 @@ export interface ShopWarehouse {
   address: string;
 }
 
-export interface WorkshopStaffMember {
+export type DeliveryLocationType = 'relais' | 'agence';
+
+export interface DeliveryLocation {
+  locationId: string;
   name: string;
-  role: 'magasinier' | 'caissier' | 'manager';
-  phone: string;
+  city: 'Douala' | 'Yaoundé' | 'Bafoussam' | 'Garoua' | 'Bamenda';
+  neighborhood: string;
+  landmark: string;
+  lat?: number;
+  lng?: number;
+  type: DeliveryLocationType;
+  carrierIds?: ShippingCarrierId[];
+  active: boolean;
+  createdAt?: string;
 }
 
 export interface ShopProfile {
@@ -126,8 +136,10 @@ export interface ShopProfile {
   pinnedPostId?: string;
   warehouses?: ShopWarehouse[];
   partnerCarriers?: string[];
-  staffMembers?: WorkshopStaffMember[];
   waybillPinRequired?: boolean;
+  shopLat?: number;
+  shopLng?: number;
+  gpsUpdatedAt?: string;
   rccmNumber?: string;
   niuNumber?: string;
   beacCeilingFcfa?: number;
@@ -154,9 +166,11 @@ export interface FeedPost {
   galleryUrls?: string[];
   priceFcfa: number;
   promoPercent?: number;
+  promoExpiresAt?: string;
   moq: number;
   samplePriceFcfa?: number;
   hasSample?: boolean;
+  isAvailable?: boolean;
   isContainerArrival?: boolean;
   containerRef?: string;
   arrivalWindow?: string;
@@ -167,9 +181,13 @@ export interface FeedPost {
   commentsCount: number;
   bookmarksCount: number;
   sharesCount: number;
+  viewsCount?: number;
+  salesCount?: number;
   rating: number;
-  status: 'published' | 'pending' | 'rejected';
+  status: 'published' | 'pending' | 'rejected' | 'archived';
   moderationTags?: string[];
+  rejectionReason?: string;
+  archivedAt?: string;
   deletedAt?: string;
   tombstoneUntil?: string;
   createdAt: string;
@@ -235,6 +253,13 @@ export interface UserSession {
   referredByCode?: string;
   hasCompletedFirstOrder?: boolean;
   referralCode: string;
+  referrals?: Array<{
+    uid: string;
+    displayName: string;
+    hasCompletedFirstOrder: boolean;
+    bonusFcfa: number;
+    status: 'pending' | 'rewarded';
+  }>;
   avatarUrl?: string;
   bio?: string;
   hasEscrowPin?: boolean;
@@ -286,7 +311,6 @@ export interface LocalCartPreviewItem {
   isSample?: boolean;
   unitPriceFcfa: number;
   posterUrl: string;
-  weightKg?: number;
   acceptedOfferId?: string;
   conversationId?: string;
   rfqId?: string;
@@ -327,12 +351,25 @@ export interface OrderRecord {
   deliveryCity: string;
   deliveryNeighborhood: string;
   deliveryPhone: string;
+  deliveryLocationId?: string;
+  deliveryLocationName?: string;
+  deliveryLocationType?: DeliveryLocationType;
+  deliveryMode?: 'pickup' | 'intra_city' | 'inter_city';
   carrierName?: string;
+  courierName?: string;
+  courierPhone?: string;
+  deliveryProofCode?: string;
   sealCode?: string;
-  departureWeightKg?: number;
-  arrivalWeightKg?: number;
+  waybillNumber?: string;
+  waybillPhotoUrl?: string;
   createdAt: string;
+  confirmedAt?: string;
+  shippedAt?: string;
+  arrivedAtAgencyAt?: string;
+  proofValidatedAt?: string;
+  buyerReceivedAt?: string;
   deliveredAt?: string;
+  escrowReleasedAt?: string;
   rated?: boolean;
   disputeId?: string;
   idempotencyKey?: string;
@@ -376,6 +413,7 @@ export interface PlatformAnnouncement {
 
 export interface PlatformSettings {
   commissionPercent: number;
+  certifiedCommissionPercent?: number;
   premiumCommissionPercent?: number;
   officialCommissionPercent?: number;
   autoEscrowHours?: number;
@@ -392,7 +430,7 @@ export interface AuditLogEntry {
   actorId: string;
   actorName: string;
   action: string;
-  targetType: 'user' | 'shop' | 'kyc' | 'post' | 'dispute' | 'withdrawal' | 'settings' | 'container';
+  targetType: 'user' | 'shop' | 'kyc' | 'post' | 'dispute' | 'withdrawal' | 'settings' | 'container' | 'location';
   targetId: string;
   details: string;
   createdAt: string;

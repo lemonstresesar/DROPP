@@ -113,7 +113,7 @@ service cloud.firestore {
 
     function isValidShop(data) {
       return data.keys().hasAll(['shopId', 'ownerId', 'name', 'city', 'category', 'isCertified', 'vendorStatus', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['shopId', 'ownerId', 'name', 'handle', 'city', 'neighborhood', 'category', 'isCertified', 'certTier', 'isPremium', 'premiumPlan', 'premiumUntil', 'vendorStatus', 'memberSinceYear', 'rating', 'salesCount', 'responseRate', 'followersCount', 'followingCount', 'likesCount', 'avatarUrl', 'bio', 'openingHours', 'businessHours', 'pinnedPostId', 'warehouses', 'partnerCarriers', 'carriers', 'staffMembers', 'staff', 'waybillPinRequired', 'waybillPinEnabled', 'rccmNumber', 'niuNumber', 'beacCeilingFcfa', 'complianceNote', 'hasActiveStory', 'storyPreviewText', 'storyMediaUrl', 'storyExpiresAt', 'storyLinkedPostId', 'isOnline', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['shopId', 'ownerId', 'name', 'handle', 'city', 'neighborhood', 'category', 'isCertified', 'certTier', 'isPremium', 'premiumPlan', 'premiumUntil', 'vendorStatus', 'memberSinceYear', 'rating', 'salesCount', 'responseRate', 'followersCount', 'followingCount', 'likesCount', 'avatarUrl', 'bio', 'openingHours', 'businessHours', 'pinnedPostId', 'warehouses', 'partnerCarriers', 'carriers', 'staffMembers', 'staff', 'waybillPinRequired', 'waybillPinEnabled', 'shopLat', 'shopLng', 'gpsUpdatedAt', 'rccmNumber', 'niuNumber', 'beacCeilingFcfa', 'complianceNote', 'hasActiveStory', 'storyPreviewText', 'storyMediaUrl', 'storyExpiresAt', 'storyLinkedPostId', 'isOnline', 'isDemo', 'createdAt', 'updatedAt'])
         && isValidId(data.shopId)
         && isValidId(data.ownerId)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
@@ -146,6 +146,9 @@ service cloud.firestore {
         && (!('staff' in data) || (data.staff is list && data.staff.size() <= 15))
         && (!('waybillPinRequired' in data) || data.waybillPinRequired is bool)
         && (!('waybillPinEnabled' in data) || data.waybillPinEnabled is bool)
+        && (!('shopLat' in data) || (data.shopLat is number && data.shopLat >= -90 && data.shopLat <= 90))
+        && (!('shopLng' in data) || (data.shopLng is number && data.shopLng >= -180 && data.shopLng <= 180))
+        && (!('gpsUpdatedAt' in data) || (data.gpsUpdatedAt is string && data.gpsUpdatedAt.size() <= 60))
         && (!('rccmNumber' in data) || (data.rccmNumber is string && data.rccmNumber.size() <= 60))
         && (!('niuNumber' in data) || (data.niuNumber is string && data.niuNumber.size() <= 60))
         && (!('beacCeilingFcfa' in data) || (data.beacCeilingFcfa is number && data.beacCeilingFcfa >= 0))
@@ -193,7 +196,7 @@ service cloud.firestore {
 
     function isValidFeedPost(data) {
       return data.keys().hasAll(['postId', 'shopId', 'ownerId', 'shopName', 'shopCertified', 'city', 'title', 'description', 'category', 'mediaType', 'posterUrl', 'priceFcfa', 'moq', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['postId', 'shopId', 'ownerId', 'shopName', 'shopHandle', 'shopAvatarUrl', 'shopCertified', 'city', 'neighborhood', 'title', 'description', 'category', 'mediaType', 'videoUrl', 'posterUrl', 'galleryUrls', 'priceFcfa', 'promoPercent', 'moq', 'samplePriceFcfa', 'hasSample', 'isContainerArrival', 'containerRef', 'arrivalWindow', 'tiers', 'variants', 'specs', 'likesCount', 'commentsCount', 'bookmarksCount', 'sharesCount', 'rating', 'status', 'moderationTags', 'deletedAt', 'tombstoneUntil', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['postId', 'shopId', 'ownerId', 'shopName', 'shopHandle', 'shopAvatarUrl', 'shopCertified', 'city', 'neighborhood', 'title', 'description', 'category', 'mediaType', 'videoUrl', 'posterUrl', 'galleryUrls', 'priceFcfa', 'promoPercent', 'promoExpiresAt', 'moq', 'samplePriceFcfa', 'hasSample', 'isAvailable', 'isContainerArrival', 'containerRef', 'arrivalWindow', 'tiers', 'variants', 'specs', 'likesCount', 'commentsCount', 'bookmarksCount', 'sharesCount', 'viewsCount', 'salesCount', 'rating', 'status', 'moderationTags', 'rejectionReason', 'archivedAt', 'deletedAt', 'tombstoneUntil', 'isDemo', 'createdAt', 'updatedAt'])
         && isValidId(data.postId)
         && isValidId(data.shopId)
         && isValidId(data.ownerId)
@@ -212,9 +215,11 @@ service cloud.firestore {
         && (!('galleryUrls' in data) || (data.galleryUrls is list && data.galleryUrls.size() <= 10))
         && data.priceFcfa is number && data.priceFcfa >= 500
         && (!('promoPercent' in data) || (data.promoPercent is number && data.promoPercent >= 0 && data.promoPercent <= 90))
+        && (!('promoExpiresAt' in data) || (data.promoExpiresAt is string && data.promoExpiresAt.size() <= 60))
         && data.moq is number && data.moq >= 1
         && (!('samplePriceFcfa' in data) || (data.samplePriceFcfa is number && data.samplePriceFcfa >= 0))
         && (!('hasSample' in data) || data.hasSample is bool)
+        && (!('isAvailable' in data) || data.isAvailable is bool)
         && (!('isContainerArrival' in data) || data.isContainerArrival is bool)
         && (!('containerRef' in data) || (data.containerRef is string && data.containerRef.size() <= 60))
         && (!('arrivalWindow' in data) || (data.arrivalWindow is string && data.arrivalWindow.size() <= 60))
@@ -225,9 +230,13 @@ service cloud.firestore {
         && (!('commentsCount' in data) || (data.commentsCount is number && data.commentsCount >= 0))
         && (!('bookmarksCount' in data) || (data.bookmarksCount is number && data.bookmarksCount >= 0))
         && (!('sharesCount' in data) || (data.sharesCount is number && data.sharesCount >= 0))
+        && (!('viewsCount' in data) || (data.viewsCount is number && data.viewsCount >= 0))
+        && (!('salesCount' in data) || (data.salesCount is number && data.salesCount >= 0))
         && (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5))
-        && data.status in ['published', 'pending', 'rejected']
+        && data.status in ['published', 'pending', 'rejected', 'archived']
         && (!('moderationTags' in data) || (data.moderationTags is list && data.moderationTags.size() <= 10))
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 240))
+        && (!('archivedAt' in data) || (data.archivedAt is string && data.archivedAt.size() <= 60))
         && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 60))
         && (!('tombstoneUntil' in data) || (data.tombstoneUntil is string && data.tombstoneUntil.size() <= 60))
         && (!('isDemo' in data) || data.isDemo is bool)
@@ -301,7 +310,7 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return data.keys().hasAll(['orderId', 'globalOrderId', 'buyerId', 'shopId', 'vendorOwnerId', 'subtotalFcfa', 'shippingFeeFcfa', 'totalFcfa', 'paymentMethod', 'escrowStatus', 'status', 'deliveryCity', 'deliveryNeighborhood', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['orderId', 'globalOrderId', 'buyerId', 'buyerName', 'shopId', 'shopName', 'vendorOwnerId', 'items', 'subtotalFcfa', 'shippingFeeFcfa', 'referralDiscountFcfa', 'totalFcfa', 'commissionRatePercent', 'commissionFcfa', 'netVendorFcfa', 'paymentMethod', 'isSimulatedPayment', 'paymentProviderRef', 'escrowStatus', 'status', 'deliveryCity', 'deliveryNeighborhood', 'deliveryPhone', 'carrierName', 'sealCode', 'departureWeightKg', 'arrivalWeightKg', 'deliveredAt', 'rated', 'disputeId', 'idempotencyKey', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['orderId', 'globalOrderId', 'buyerId', 'buyerName', 'shopId', 'shopName', 'vendorOwnerId', 'items', 'subtotalFcfa', 'shippingFeeFcfa', 'referralDiscountFcfa', 'totalFcfa', 'commissionRatePercent', 'commissionFcfa', 'netVendorFcfa', 'paymentMethod', 'isSimulatedPayment', 'paymentProviderRef', 'escrowStatus', 'status', 'deliveryCity', 'deliveryNeighborhood', 'deliveryPhone', 'deliveryLocationId', 'deliveryLocationName', 'deliveryLocationType', 'deliveryMode', 'carrierName', 'courierName', 'courierPhone', 'deliveryProofCode', 'sealCode', 'waybillNumber', 'waybillPhotoUrl', 'departureWeightKg', 'arrivalWeightKg', 'confirmedAt', 'shippedAt', 'arrivedAtAgencyAt', 'proofValidatedAt', 'buyerReceivedAt', 'deliveredAt', 'escrowReleasedAt', 'rated', 'disputeId', 'idempotencyKey', 'createdAt', 'updatedAt'])
         && isValidId(data.orderId)
         && isValidId(data.globalOrderId)
         && isValidId(data.buyerId)
@@ -325,11 +334,26 @@ service cloud.firestore {
         && data.deliveryCity is string && data.deliveryCity.size() >= 2 && data.deliveryCity.size() <= 60
         && data.deliveryNeighborhood is string && data.deliveryNeighborhood.size() >= 2 && data.deliveryNeighborhood.size() <= 80
         && (!('deliveryPhone' in data) || (data.deliveryPhone is string && data.deliveryPhone.size() <= 32))
+        && (!('deliveryLocationId' in data) || isValidId(data.deliveryLocationId))
+        && (!('deliveryLocationName' in data) || (data.deliveryLocationName is string && data.deliveryLocationName.size() <= 120))
+        && (!('deliveryLocationType' in data) || data.deliveryLocationType in ['relais', 'agence'])
+        && (!('deliveryMode' in data) || data.deliveryMode in ['pickup', 'intra_city', 'inter_city'])
         && (!('carrierName' in data) || (data.carrierName is string && data.carrierName.size() <= 80))
+        && (!('courierName' in data) || (data.courierName is string && data.courierName.size() <= 80))
+        && (!('courierPhone' in data) || (data.courierPhone is string && data.courierPhone.size() <= 32))
+        && (!('deliveryProofCode' in data) || (data.deliveryProofCode is string && data.deliveryProofCode.size() <= 12))
         && (!('sealCode' in data) || (data.sealCode is string && data.sealCode.size() <= 40))
+        && (!('waybillNumber' in data) || (data.waybillNumber is string && data.waybillNumber.size() <= 60))
+        && (!('waybillPhotoUrl' in data) || (data.waybillPhotoUrl is string && data.waybillPhotoUrl.size() <= 500))
         && (!('departureWeightKg' in data) || (data.departureWeightKg is number && data.departureWeightKg >= 0))
         && (!('arrivalWeightKg' in data) || (data.arrivalWeightKg is number && data.arrivalWeightKg >= 0))
+        && (!('confirmedAt' in data) || (data.confirmedAt is string && data.confirmedAt.size() <= 60))
+        && (!('shippedAt' in data) || (data.shippedAt is string && data.shippedAt.size() <= 60))
+        && (!('arrivedAtAgencyAt' in data) || (data.arrivedAtAgencyAt is string && data.arrivedAtAgencyAt.size() <= 60))
+        && (!('proofValidatedAt' in data) || (data.proofValidatedAt is string && data.proofValidatedAt.size() <= 60))
+        && (!('buyerReceivedAt' in data) || (data.buyerReceivedAt is string && data.buyerReceivedAt.size() <= 60))
         && (!('deliveredAt' in data) || (data.deliveredAt is string && data.deliveredAt.size() <= 60))
+        && (!('escrowReleasedAt' in data) || (data.escrowReleasedAt is string && data.escrowReleasedAt.size() <= 60))
         && (!('rated' in data) || data.rated is bool)
         && (!('disputeId' in data) || isValidId(data.disputeId))
         && (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 128))
@@ -666,7 +690,11 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/shops/$(incoming().shopId))
         && incoming().ownerId == request.auth.uid
         && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.ownerId == request.auth.uid
-        && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.vendorStatus == 'approved';
+        && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.vendorStatus == 'approved'
+        && (
+          (incoming().status == 'published' && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.isCertified == true)
+          || incoming().status == 'pending'
+        );
 
       allow update: if isSignedIn()
         && isValidId(postId)
@@ -680,11 +708,20 @@ service cloud.firestore {
         && (
           isAdmin() || (
             isNotSuspended()
+            && !('deletedAt' in existing())
             && existing().ownerId == request.auth.uid
             && get(/databases/$(database)/documents/shops/$(existing().shopId)).data.vendorStatus == 'approved'
-            && incoming().status == existing().status
-            && incoming().diff(existing()).affectedKeys().hasOnly(['priceFcfa', 'promoPercent', 'deletedAt', 'tombstoneUntil', 'updatedAt'])
+            && (
+              incoming().status == existing().status
+              || incoming().status == 'archived'
+              || (existing().status == 'archived' && (
+                (incoming().status == 'published' && get(/databases/$(database)/documents/shops/$(existing().shopId)).data.isCertified == true)
+                || incoming().status == 'pending'
+              ))
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['description', 'isAvailable', 'status', 'archivedAt', 'priceFcfa', 'tiers', 'samplePriceFcfa', 'promoPercent', 'promoExpiresAt', 'deletedAt', 'tombstoneUntil', 'updatedAt'])
             && (!incoming().diff(existing()).affectedKeys().hasAny(['priceFcfa']) || incoming().priceFcfa < existing().priceFcfa)
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['samplePriceFcfa']) || !('samplePriceFcfa' in existing()) || incoming().samplePriceFcfa <= existing().samplePriceFcfa)
             && (!incoming().diff(existing()).affectedKeys().hasAny(['deletedAt']) || ('tombstoneUntil' in incoming() && incoming().tombstoneUntil is string))
           )
         );
@@ -1011,6 +1048,12 @@ service cloud.firestore {
     match /containerArrivals/{arrivalId} {
       allow get, list: if true;
       allow create, update, delete: if isValidId(arrivalId) && isAdmin();
+    }
+
+    // Predefined Delivery Locations (Relais & Agences — Public read, Admin write)
+    match /deliveryLocations/{locationId} {
+      allow get, list: if true;
+      allow create, update, delete: if isValidId(locationId) && isAdmin();
     }
   }
 }

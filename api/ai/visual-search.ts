@@ -1,11 +1,61 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import {
+  AuthError,
   ServerConfigError,
+  extractBearerToken,
   getAdminFirestore,
   hasAdminCredentialsConfigured,
+  resolveAuthoritativeSession,
+  verifyIdTokenOrThrow,
 } from '../_lib/droppAuth.js';
 
 const CATEGORIES = ['Mode', 'Électronique', 'Beauté', 'Alimentation', 'Maison', 'Autre'] as const;
+const VISUAL_SEARCH_HOURLY_LIMIT = 10;
+const VISUAL_SEARCH_WINDOW_MS = 60 * 60 * 1000;
+const memoryRateLimits = new Map<string, number[]>();
+
+async function enforceVisualSearchRateLimit(uid: string): Promise<void> {
+  const nowMs = Date.now();
+  const cutoff = nowMs - VISUAL_SEARCH_WINDOW_MS;
+
+  if (hasAdminCredentialsConfigured()) {
+    const db = getAdminFirestore();
+    const limitRef = db.collection('visualSearchLimits').doc(uid);
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(limitRef);
+      const rawTimestamps = Array.isArray(snap.data()?.timestamps)
+        ? (snap.data()?.timestamps as unknown[]).map((t) => Number(t)).filter((t) => Number.isFinite(t) && t > cutoff)
+        : [];
+      if (rawTimestamps.length >= VISUAL_SEARCH_HOURLY_LIMIT) {
+        throw new AuthError(
+          `Limite de recherche visuelle atteinte (${VISUAL_SEARCH_HOURLY_LIMIT} analyses/heure). Réessayez plus tard.`,
+          429
+        );
+      }
+      rawTimestamps.push(nowMs);
+      tx.set(
+        limitRef,
+        {
+          uid,
+          timestamps: rawTimestamps,
+          updatedAt: new Date(nowMs).toISOString(),
+        },
+        { merge: true }
+      );
+    });
+    return;
+  }
+
+  const prev = (memoryRateLimits.get(uid) || []).filter((t) => t > cutoff);
+  if (prev.length >= VISUAL_SEARCH_HOURLY_LIMIT) {
+    throw new AuthError(
+      `Limite de recherche visuelle atteinte (${VISUAL_SEARCH_HOURLY_LIMIT} analyses/heure). Réessayez plus tard.`,
+      429
+    );
+  }
+  prev.push(nowMs);
+  memoryRateLimits.set(uid, prev);
+}
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
@@ -13,11 +63,17 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
+  const token = extractBearerToken(req);
+  if (!token) {
+    res.status(401).json({ error: 'Connexion requise pour utiliser la recherche visuelle.' });
+    return;
+  }
+
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     res.status(503).json({
       error:
-        'Recherche visuelle IA indisponible : définissez GEMINI_API_KEY dans les secrets serveur.',
+        'Recherche visuelle indisponible : définissez GEMINI_API_KEY dans les secrets serveur.',
     });
     return;
   }
@@ -38,6 +94,22 @@ export default async function handler(req: any, res: any) {
   const cleanBase64 = rawBase64.includes(',') ? rawBase64.split(',')[1] : rawBase64;
 
   try {
+    let uid: string;
+    if (hasAdminCredentialsConfigured()) {
+      const session = await resolveAuthoritativeSession(token);
+      if (session.vendorStatus === 'suspended' || session.disabled) {
+        res.status(403).json({ error: 'Compte suspendu : recherche visuelle bloquée.' });
+        return;
+      }
+      uid = session.uid;
+    } else {
+      const decoded = await verifyIdTokenOrThrow(token);
+      uid = decoded.uid;
+    }
+
+    await enforceVisualSearchRateLimit(uid);
+
+    const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-3.8-flash';
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: {
@@ -48,7 +120,7 @@ export default async function handler(req: any, res: any) {
     });
 
     const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model: modelName,
       contents: {
         parts: [
           {
@@ -149,7 +221,7 @@ export default async function handler(req: any, res: any) {
       matchedPostIds,
     });
   } catch (err) {
-    if (err instanceof ServerConfigError) {
+    if (err instanceof AuthError || err instanceof ServerConfigError) {
       res.status(err.status).json({ error: err.message });
       return;
     }

@@ -1,17 +1,25 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   ArrowLeft,
   BadgeCheck,
+  BarChart3,
   Camera,
   CheckCircle2,
   Crown,
+  Download,
+  Eye,
+  EyeOff,
   FileText,
+  Lock,
   Package,
   Pin,
   Play,
   Plus,
+  Share2,
   Settings,
+  ShoppingBag,
   Sparkles,
   Store,
   Tag,
@@ -27,13 +35,17 @@ import type {
   OrderRecord,
   OrderStatus,
   PaymentMethod,
+  ProductVariant,
+  SavedMoMoAccount,
   ShopProfile,
   UserSession,
   VendorKycApplication,
   VendorPromo,
+  WalletTransaction,
+  PriceTier,
 } from '../types/dropp';
 import { buildCloudinaryMediaUrl, uploadSignedMediaWithProgress } from '../utils/cloudinary';
-import { isPostDeleted } from '../utils/commerce';
+import { formatPromoCountdown, getEffectivePromoPercent, isPostDeleted } from '../utils/commerce';
 import { formatFcfa } from '../utils/formatters';
 import {
   canManageOwnSalesOrders,
@@ -43,12 +55,44 @@ import {
   isPendingVendorUser,
   isSuspendedVendor,
 } from '../utils/permissions';
+import { VendorCameraRecorder } from './VendorCameraRecorder';
 
-export type VendorStudioTab = 'publish' | 'orders' | 'stories' | 'promos' | 'settings' | 'kyc';
+export type VendorStudioTab =
+  | 'publish'
+  | 'orders'
+  | 'stories'
+  | 'promos'
+  | 'stats'
+  | 'settings'
+  | 'kyc';
+
+interface LocalVendorDraft {
+  id: string;
+  savedAt: string;
+  mediaType: 'video' | 'carousel';
+  title: string;
+  description: string;
+  category: MarketplaceCategory;
+  price: string;
+  moq: string;
+  promo: string;
+  promoExpiresAtInput: string;
+  hasSample: boolean;
+  samplePrice: string;
+  isContainerArrival: boolean;
+  containerRef: string;
+  arrivalWindow: string;
+  videoUrl: string;
+  posterUrl: string;
+  galleryUrls: string[];
+  customTiers: Array<{ minQty: string; unitPriceFcfa: string }>;
+  customVariants: Array<{ label: string; colorHex: string; priceDeltaFcfa: string }>;
+}
 
 interface VendorStudioScreenProps {
   t: DroppDictionary;
   session: UserSession | null;
+  paymentMode?: 'sandbox' | 'live';
   shops: ShopProfile[];
   posts: FeedPost[];
   orders: OrderRecord[];
@@ -76,7 +120,10 @@ interface VendorStudioScreenProps {
     galleryUrls?: string[];
     priceFcfa: number;
     moq: number;
+    tiers?: PriceTier[];
+    variants?: ProductVariant[];
     promoPercent?: number;
+    promoExpiresAt?: string;
     hasSample?: boolean;
     samplePriceFcfa?: number;
     isContainerArrival?: boolean;
@@ -84,6 +131,9 @@ interface VendorStudioScreenProps {
     arrivalWindow?: string;
   }) => Promise<boolean> | boolean | void;
   onReducePostPrice?: (postId: string, newPriceFcfa: number) => Promise<boolean>;
+  onUpdatePostDetails?: (postId: string, description: string) => Promise<boolean>;
+  onTogglePostAvailability?: (postId: string, isAvailable: boolean) => Promise<boolean>;
+  onArchivePost?: (postId: string, archived: boolean) => Promise<boolean>;
   onSoftDeletePost?: (postId: string) => Promise<boolean>;
   onPublishStory: (
     text: string,
@@ -93,11 +143,11 @@ interface VendorStudioScreenProps {
   onUpdateOrderStatus: (
     orderId: string,
     nextStatus: OrderStatus,
-    tracking?: { carrierName?: string; sealCode?: string; departureWeightKg?: number }
+    tracking?: { carrierName?: string; sealCode?: string; waybillNumber?: string; courierName?: string; courierPhone?: string }
   ) => void;
   onAssignOrderTracking?: (
     orderId: string,
-    tracking: { carrierName?: string; sealCode?: string; departureWeightKg?: number }
+    tracking: { carrierName?: string; sealCode?: string; waybillNumber?: string; courierName?: string; courierPhone?: string }
   ) => Promise<boolean>;
   onCreatePromo?: (payload: {
     title: string;
@@ -107,6 +157,7 @@ interface VendorStudioScreenProps {
     targetPostIds?: string[];
     expiresAt?: string;
   }) => Promise<boolean>;
+  onDeactivatePromo?: (promoId?: string, postId?: string) => Promise<boolean>;
   onActivatePremium?: (
     plan: 'monthly' | 'semiannual' | 'annual',
     paymentMethod: PaymentMethod
@@ -118,9 +169,10 @@ interface VendorStudioScreenProps {
     pinnedPostId?: string;
     warehouses?: Array<{ name: string; city: string; address: string }>;
     partnerCarriers?: string[];
-    staffMembers?: Array<{ name: string; role: 'magasinier' | 'caissier' | 'manager'; phone: string }>;
     waybillPinRequired?: boolean;
   }) => Promise<boolean>;
+  onSaveMoMoAccounts?: (accounts: SavedMoMoAccount[]) => Promise<boolean>;
+  transactions?: WalletTransaction[];
   onSubmitCertDossier?: (payload: {
     rccmNumber: string;
     niuNumber: string;
@@ -137,6 +189,7 @@ interface VendorStudioScreenProps {
 export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
   t,
   session,
+  paymentMode = 'sandbox',
   shops,
   posts,
   orders,
@@ -147,13 +200,19 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
   onSubmitKyc,
   onPublishPost,
   onReducePostPrice,
+  onUpdatePostDetails,
+  onTogglePostAvailability,
+  onArchivePost,
   onSoftDeletePost,
   onPublishStory,
   onUpdateOrderStatus,
   onAssignOrderTracking,
   onCreatePromo,
+  onDeactivatePromo,
   onActivatePremium,
   onUpdateShopSettings,
+  onSaveMoMoAccounts,
+  transactions = [],
   onSubmitCertDossier,
   onWatchPost,
   onOpenRfq,
@@ -182,6 +241,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
   const [price, setPrice] = useState('15000');
   const [moq, setMoq] = useState('5');
   const [promo, setPromo] = useState('');
+  const [promoExpiresAtInput, setPromoExpiresAtInput] = useState('');
   const [hasSample, setHasSample] = useState(true);
   const [samplePrice, setSamplePrice] = useState('');
   const [isContainerArrival, setIsContainerArrival] = useState(false);
@@ -196,11 +256,59 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [cloudinaryUploaded, setCloudinaryUploaded] = useState(false);
   const [publishedFeedback, setPublishedFeedback] = useState(false);
+  const [showAdvancedTiers, setShowAdvancedTiers] = useState(false);
+  const [customTiers, setCustomTiers] = useState<Array<{ minQty: string; unitPriceFcfa: string }>>([]);
+  const [showVariantsBuilder, setShowVariantsBuilder] = useState(false);
+  const [customVariants, setCustomVariants] = useState<
+    Array<{ label: string; colorHex: string; priceDeltaFcfa: string }>
+  >([]);
+  const [draftNotice, setDraftNotice] = useState('');
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+
+  // My publications management state
+  const [pubSubTab, setPubSubTab] = useState<
+    'published' | 'pending' | 'rejected' | 'drafts' | 'archived'
+  >('published');
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const [descDrafts, setDescDrafts] = useState<Record<string, string>>({});
+  const [editingDescId, setEditingDescId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const draftStorageKey = session?.uid ? `dropp:vendor-drafts:${session.uid}` : '';
+  const [savedDrafts, setSavedDrafts] = useState<LocalVendorDraft[]>(() => {
+    if (!draftStorageKey || typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem(draftStorageKey);
+      return raw ? (JSON.parse(raw) as LocalVendorDraft[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    if (!draftStorageKey || typeof window === 'undefined') return;
+    try {
+      const raw = window.localStorage.getItem(draftStorageKey);
+      setSavedDrafts(raw ? (JSON.parse(raw) as LocalVendorDraft[]) : []);
+    } catch {
+      setSavedDrafts([]);
+    }
+  }, [draftStorageKey]);
+
+  const persistDrafts = (next: LocalVendorDraft[]) => {
+    setSavedDrafts(next);
+    if (draftStorageKey && typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(draftStorageKey, JSON.stringify(next));
+      } catch {
+        // Ignore quota error
+      }
+    }
+  };
 
   // Order tracking drafts
   const [trackingDrafts, setTrackingDrafts] = useState<
-    Record<string, { carrierName: string; sealCode: string; departureWeightKg: string }>
+    Record<string, { carrierName: string; sealCode: string; waybillNumber: string; courierName: string; courierPhone: string }>
   >({});
 
   // Story state
@@ -214,8 +322,16 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
   const [promoTitle, setPromoTitle] = useState('');
   const [promoType, setPromoType] = useState<VendorPromo['discountType']>('percent');
   const [promoValue, setPromoValue] = useState('15');
-  const [promoHours, setPromoHours] = useState('48');
+  const [promoEndInput, setPromoEndInput] = useState(() => {
+    const dt = new Date(Date.now() + 48 * 3600 * 1000);
+    return dt.toISOString().slice(0, 16);
+  });
   const [promoSaved, setPromoSaved] = useState(false);
+  const [statsDays, setStatsDays] = useState<7 | 30>(7);
+  const [newMomoOperator, setNewMomoOperator] = useState<'mtn_momo' | 'orange_money'>('mtn_momo');
+  const [newMomoPhone, setNewMomoPhone] = useState('');
+  const [newMomoName, setNewMomoName] = useState(session?.displayName || '');
+  const [momoSavedMsg, setMomoSavedMsg] = useState('');
 
   // KYC state (3 photos strictly required — never default to product photos)
   const myKyc = useMemo(
@@ -258,10 +374,6 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
   const [whName, setWhName] = useState('');
   const [whCity, setWhCity] = useState('Douala');
   const [whAddress, setWhAddress] = useState('');
-  const [staffList, setStaffList] = useState(myShop?.staffMembers || []);
-  const [staffName, setStaffName] = useState('');
-  const [staffRole, setStaffRole] = useState<'magasinier' | 'caissier' | 'manager'>('magasinier');
-  const [staffPhone, setStaffPhone] = useState('');
   const [settingsFeedback, setSettingsFeedback] = useState('');
 
   const [premiumPlan, setPremiumPlan] = useState<'monthly' | 'semiannual' | 'annual'>('semiannual');
@@ -283,6 +395,23 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
     return posts.filter((p) => p.shopId === targetShopId);
   }, [myShop, posts, session?.shopId]);
 
+  const publishedShopPosts = useMemo(
+    () => shopPosts.filter((p) => p.status === 'published' && !isPostDeleted(p)),
+    [shopPosts]
+  );
+  const pendingShopPosts = useMemo(
+    () => shopPosts.filter((p) => p.status === 'pending' && !isPostDeleted(p)),
+    [shopPosts]
+  );
+  const rejectedShopPosts = useMemo(
+    () => shopPosts.filter((p) => p.status === 'rejected' && !isPostDeleted(p)),
+    [shopPosts]
+  );
+  const archivedShopPosts = useMemo(
+    () => shopPosts.filter((p) => p.status === 'archived' || isPostDeleted(p)),
+    [shopPosts]
+  );
+
   const shopPromos = useMemo(() => {
     if (!myShop && !session?.shopId) return [];
     const targetShopId = myShop?.shopId || session?.shopId;
@@ -293,6 +422,72 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
     () => (session?.shopId ? orders.filter((o) => o.shopId === session.shopId) : []),
     [orders, session?.shopId]
   );
+
+  const vendorAnalytics = useMemo(() => {
+    const cutoff = Date.now() - statsDays * 24 * 3600 * 1000;
+    const validOrders = vendorOrders.filter(
+      (o) =>
+        o.status !== 'cancelled' &&
+        o.status !== 'awaiting_payment' &&
+        new Date(o.createdAt).getTime() >= cutoff
+    );
+    const deliveredOrders = validOrders.filter((o) => o.status === 'delivered');
+    const revenueFcfa = validOrders.reduce((s, o) => s + o.totalFcfa, 0);
+    const totalFeesFcfa = validOrders.reduce(
+      (s, o) => s + (o.commissionFcfa ?? Math.round(o.subtotalFcfa * 0.05)),
+      0
+    );
+    const totalNetFcfa = validOrders.reduce(
+      (s, o) => s + (o.netVendorFcfa ?? Math.max(0, o.totalFcfa - (o.commissionFcfa || 0))),
+      0
+    );
+    const byProduct = new Map<string, { title: string; qty: number; revenue: number }>();
+    const byCity = new Map<string, { orders: number; revenue: number }>();
+    for (const o of validOrders) {
+      const cEntry = byCity.get(o.deliveryCity) || { orders: 0, revenue: 0 };
+      cEntry.orders += 1;
+      cEntry.revenue += o.totalFcfa;
+      byCity.set(o.deliveryCity, cEntry);
+      for (const item of o.items) {
+        const pEntry = byProduct.get(item.postId) || { title: item.title, qty: 0, revenue: 0 };
+        pEntry.qty += item.qty;
+        pEntry.revenue += item.qty * item.unitPriceFcfa;
+        byProduct.set(item.postId, pEntry);
+      }
+    }
+    const topProducts = Array.from(byProduct.values())
+      .sort((a, b) => b.revenue - a.revenue)
+      .slice(0, 3);
+    const cities = Array.from(byCity.entries())
+      .map(([city, data]) => ({ city, ...data }))
+      .sort((a, b) => b.revenue - a.revenue);
+    return { validOrders, deliveredOrders, revenueFcfa, totalFeesFcfa, totalNetFcfa, topProducts, cities };
+  }, [statsDays, vendorOrders]);
+
+  const handleExportOrdersCsv = () => {
+    const header = 'Commande,Date,Client,Ville,Statut,Total_FCFA,Commission_FCFA,Net_Vendeur_FCFA\n';
+    const rows = vendorAnalytics.validOrders
+      .map((o) =>
+        [
+          o.orderId,
+          o.createdAt.slice(0, 10),
+          `"${o.buyerName.replace(/"/g, '""')}"`,
+          `"${o.deliveryCity}"`,
+          o.status,
+          o.totalFcfa,
+          o.commissionFcfa ?? 0,
+          o.netVendorFcfa ?? o.totalFcfa,
+        ].join(',')
+      )
+      .join('\n');
+    const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `dropp-ventes-${statsDays}j.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleVideoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     setMediaError('');
@@ -368,6 +563,90 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
     setCloudinaryUploaded(true);
   };
 
+  const buildPublishTiers = (basePrice: number, baseMoq: number): PriceTier[] | undefined => {
+    const valid = customTiers
+      .map((row) => ({
+        minQty: Math.max(1, Number(row.minQty) || 0),
+        unitPriceFcfa: Math.max(500, Number(row.unitPriceFcfa) || 0),
+      }))
+      .filter((r) => r.minQty > 0 && r.unitPriceFcfa >= 500)
+      .sort((a, b) => a.minQty - b.minQty);
+    if (valid.length === 0) return undefined;
+    return valid.map((row, idx) => ({
+      minQty: idx === 0 ? Math.min(row.minQty, baseMoq) : row.minQty,
+      maxQty: idx < valid.length - 1 ? Math.max(row.minQty, valid[idx + 1].minQty - 1) : null,
+      unitPriceFcfa: row.unitPriceFcfa || basePrice,
+    }));
+  };
+
+  const buildPublishVariants = (): ProductVariant[] | undefined => {
+    const valid = customVariants
+      .filter((v) => v.label.trim().length > 0)
+      .map((v, idx) => ({
+        id: `v${idx + 1}`,
+        label: v.label.trim(),
+        priceDeltaFcfa: Number(v.priceDeltaFcfa || 0),
+        ...(v.colorHex.trim() ? { colorHex: v.colorHex.trim() } : {}),
+      }));
+    return valid.length > 0 ? valid : undefined;
+  };
+
+  const handleSaveDraft = () => {
+    const draft: LocalVendorDraft = {
+      id: `draft-${Date.now()}`,
+      savedAt: new Date().toISOString(),
+      mediaType,
+      title: title || 'Brouillon sans titre',
+      description,
+      category,
+      price,
+      moq,
+      promo,
+      promoExpiresAtInput,
+      hasSample,
+      samplePrice,
+      isContainerArrival,
+      containerRef,
+      arrivalWindow,
+      videoUrl,
+      posterUrl,
+      galleryUrls,
+      customTiers,
+      customVariants,
+    };
+    persistDrafts([draft, ...savedDrafts].slice(0, 10));
+    setDraftNotice(t.vendor.draftSavedNotice);
+    setTimeout(() => setDraftNotice(''), 2500);
+  };
+
+  const handleResumeDraft = (draft: LocalVendorDraft) => {
+    setMediaType(draft.mediaType);
+    setTitle(draft.title === 'Brouillon sans titre' ? '' : draft.title);
+    setDescription(draft.description);
+    setCategory(draft.category);
+    setPrice(draft.price);
+    setMoq(draft.moq);
+    setPromo(draft.promo);
+    setPromoExpiresAtInput(draft.promoExpiresAtInput);
+    setHasSample(draft.hasSample);
+    setSamplePrice(draft.samplePrice);
+    setIsContainerArrival(draft.isContainerArrival);
+    setContainerRef(draft.containerRef);
+    setArrivalWindow(draft.arrivalWindow);
+    setVideoUrl(draft.videoUrl);
+    setPosterUrl(draft.posterUrl);
+    setGalleryUrls(draft.galleryUrls);
+    setCustomTiers(draft.customTiers);
+    setShowAdvancedTiers(draft.customTiers.length > 0);
+    setCustomVariants(draft.customVariants);
+    setShowVariantsBuilder(draft.customVariants.length > 0);
+    if (draft.videoUrl || draft.posterUrl) {
+      setCloudinaryUploaded(true);
+      setSelectedMediaLabel('Média restauré du brouillon');
+    }
+    persistDrafts(savedDrafts.filter((d) => d.id !== draft.id));
+  };
+
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isApprovedVendor || mediaError) return;
@@ -376,6 +655,16 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
       setMediaError(t.vendor.cloudinaryRequiredError);
       return;
     }
+    const basePrice = Math.max(500, Number(price) || 10000);
+    const baseMoq = Math.max(1, Number(moq) || 1);
+    const promoPct = promo ? Math.min(80, Math.max(1, Number(promo))) : undefined;
+    const promoExpiryIso =
+      promoPct && promoExpiresAtInput
+        ? new Date(promoExpiresAtInput).toISOString()
+        : promoPct
+          ? new Date(Date.now() + 48 * 3600 * 1000).toISOString()
+          : undefined;
+
     const ok = await onPublishPost({
       title,
       description,
@@ -384,9 +673,12 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
       videoUrl,
       posterUrl: posterUrl || videoUrl,
       galleryUrls: mediaType === 'carousel' ? galleryUrls : undefined,
-      priceFcfa: Math.max(500, Number(price) || 10000),
-      moq: Math.max(1, Number(moq) || 1),
-      promoPercent: promo ? Math.min(80, Math.max(1, Number(promo))) : undefined,
+      priceFcfa: basePrice,
+      moq: baseMoq,
+      tiers: buildPublishTiers(basePrice, baseMoq),
+      variants: buildPublishVariants(),
+      promoPercent: promoPct,
+      promoExpiresAt: promoExpiryIso,
       hasSample,
       samplePriceFcfa: hasSample && samplePrice ? Math.max(500, Number(samplePrice)) : undefined,
       isContainerArrival,
@@ -405,6 +697,10 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
       setContainerRef('');
       setArrivalWindow('');
       setSamplePrice('');
+      setPromo('');
+      setPromoExpiresAtInput('');
+      setCustomTiers([]);
+      setCustomVariants([]);
       setPublishedFeedback(true);
       setTimeout(() => setPublishedFeedback(false), 2500);
     }
@@ -532,6 +828,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                 : []),
               ...(isApprovedVendor ? [{ id: 'stories' as const, label: t.vendor.tabStories }] : []),
               ...(isApprovedVendor ? [{ id: 'promos' as const, label: `Promos (${shopPromos.length})` }] : []),
+              ...(isApprovedVendor ? [{ id: 'stats' as const, label: t.vendor.tabStats }] : []),
               ...(isApprovedVendor ? [{ id: 'settings' as const, label: 'Boutique & Pro' }] : []),
               ...(allowKycSubmit || isPending || isApprovedVendor
                 ? [{ id: 'kyc' as const, label: t.vendor.tabKyc }]
@@ -566,6 +863,21 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                 onSubmit={handlePublish}
                 className="p-5 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-4"
               >
+                <div
+                  className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+                    myShop?.isCertified
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500'
+                      : 'bg-[#F5A524]/15 border-[#F5A524]/35 text-[#9A5B00] dark:text-[#FCD34D]'
+                  }`}
+                >
+                  <BadgeCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {myShop?.isCertified
+                      ? t.vendor.certifiedDirectPublish
+                      : t.vendor.uncertifiedPendingPublish}
+                  </span>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -606,9 +918,20 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                     <span className="font-semibold">{t.vendor.publishMediaSelect}</span>
                     <Upload className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
                   </div>
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     {mediaType === 'video' ? (
                       <>
+                        <VendorCameraRecorder
+                          t={t}
+                          onUploaded={({ videoUrl: camVid, posterUrl: camPoster, label }) => {
+                            setMediaError('');
+                            setVideoUrl(camVid);
+                            setPosterUrl(camPoster);
+                            setSelectedMediaLabel(label);
+                            setCloudinaryUploaded(true);
+                          }}
+                          onFallbackNativePick={() => videoInputRef.current?.click()}
+                        />
                         <label
                           htmlFor="vendor-video-upload"
                           className="min-h-[40px] px-4 rounded-xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] text-xs font-bold text-[var(--dropp-text)] inline-flex items-center gap-2 cursor-pointer"
@@ -617,6 +940,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                           <span>{t.vendor.chooseVideoBtn}</span>
                         </label>
                         <input
+                          ref={videoInputRef}
                           id="vendor-video-upload"
                           type="file"
                           accept="video/*"
@@ -647,6 +971,11 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                       {selectedMediaLabel || t.vendor.noFileChosen}
                     </span>
                   </div>
+                  {isUploadingMedia && uploadPct !== null && (
+                    <div className="w-full h-2 rounded-full bg-[var(--dropp-surface)] overflow-hidden">
+                      <div className="h-full bg-[#FF5A1F] transition-all" style={{ width: `${uploadPct}%` }} />
+                    </div>
+                  )}
                   <p className="text-[11px] text-[var(--dropp-muted)]">
                     {isUploadingMedia
                       ? `${t.vendor.uploadingMedia}${uploadPct !== null ? ` (${uploadPct}%)` : ''}`
@@ -729,6 +1058,159 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                   </label>
                 </div>
 
+                {Number(promo) > 0 && (
+                  <label className="block text-xs text-[var(--dropp-muted)] space-y-1">
+                    <span>Fin de la promotion (date & heure)</span>
+                    <input
+                      type="datetime-local"
+                      value={promoExpiresAtInput}
+                      onChange={(e) => setPromoExpiresAtInput(e.target.value)}
+                      className="w-full sm:w-auto min-h-[40px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-[var(--dropp-text)]"
+                    />
+                  </label>
+                )}
+
+                {/* Collapsible Alibaba-style Wholesale Tiers & Variants (no stock) */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedTiers((v) => !v)}
+                      className="min-h-[36px] px-3 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border)] text-xs font-semibold text-[var(--dropp-text)]"
+                    >
+                      {showAdvancedTiers ? '− Masquer paliers de gros' : '+ Paliers de prix libres (optionnel)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowVariantsBuilder((v) => !v)}
+                      className="min-h-[36px] px-3 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border)] text-xs font-semibold text-[var(--dropp-text)]"
+                    >
+                      {showVariantsBuilder ? '− Masquer variantes' : '+ Variantes couleur / taille (optionnel)'}
+                    </button>
+                  </div>
+
+                  {showAdvancedTiers && (
+                    <div className="p-3.5 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border)] space-y-2 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-[var(--dropp-text)]">Paliers de gros (quantité min → prix FCFA)</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCustomTiers((prev) => [
+                              ...prev,
+                              { minQty: String(Math.max(1, (Number(moq) || 5) * (prev.length + 1))), unitPriceFcfa: price },
+                            ])
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] font-semibold"
+                        >
+                          + Palier
+                        </button>
+                      </div>
+                      {customTiers.map((tier, idx) => (
+                        <div key={idx} className="grid grid-cols-[1fr_1fr_auto] gap-2 items-center">
+                          <input
+                            type="number"
+                            min={1}
+                            value={tier.minQty}
+                            onChange={(e) =>
+                              setCustomTiers((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, minQty: e.target.value } : r))
+                              )
+                            }
+                            placeholder="Qté min"
+                            className="min-h-[36px] px-2.5 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-[var(--dropp-text)]"
+                          />
+                          <input
+                            type="number"
+                            min={500}
+                            value={tier.unitPriceFcfa}
+                            onChange={(e) =>
+                              setCustomTiers((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, unitPriceFcfa: e.target.value } : r))
+                              )
+                            }
+                            placeholder="Prix unitaire FCFA"
+                            className="min-h-[36px] px-2.5 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-[var(--dropp-text)]"
+                          />
+                          <button
+                            type="button"
+                            aria-label="Supprimer palier"
+                            onClick={() => setCustomTiers((prev) => prev.filter((_, i) => i !== idx))}
+                            className="p-2 text-[#FCA5A5]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {showVariantsBuilder && (
+                    <div className="p-3.5 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border)] space-y-2 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-[var(--dropp-text)]">Variantes couleur / taille (sans stock)</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCustomVariants((prev) => [
+                              ...prev,
+                              { label: '', colorHex: '', priceDeltaFcfa: '0' },
+                            ])
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] font-semibold"
+                        >
+                          + Variante
+                        </button>
+                      </div>
+                      {customVariants.map((v, idx) => (
+                        <div key={idx} className="grid grid-cols-[1.2fr_auto_0.8fr_auto] gap-2 items-center">
+                          <input
+                            type="text"
+                            value={v.label}
+                            onChange={(e) =>
+                              setCustomVariants((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, label: e.target.value } : r))
+                              )
+                            }
+                            placeholder="Ex. Noir / XL"
+                            className="min-h-[36px] px-2.5 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-[var(--dropp-text)]"
+                          />
+                          <input
+                            type="color"
+                            value={v.colorHex || '#111111'}
+                            onChange={(e) =>
+                              setCustomVariants((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, colorHex: e.target.value } : r))
+                              )
+                            }
+                            aria-label="Couleur variante"
+                            className="w-9 h-9 rounded-lg border border-[var(--dropp-border)] bg-transparent cursor-pointer"
+                          />
+                          <input
+                            type="number"
+                            value={v.priceDeltaFcfa}
+                            onChange={(e) =>
+                              setCustomVariants((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, priceDeltaFcfa: e.target.value } : r))
+                              )
+                            }
+                            placeholder="+/- FCFA"
+                            className="min-h-[36px] px-2.5 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-[var(--dropp-text)]"
+                          />
+                          <button
+                            type="button"
+                            aria-label="Supprimer variante"
+                            onClick={() => setCustomVariants((prev) => prev.filter((_, i) => i !== idx))}
+                            className="p-2 text-[#FCA5A5]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <div className="p-3.5 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border)] space-y-2.5 text-xs">
                   <div className="flex flex-wrap items-center gap-4">
                     <label className="inline-flex items-center gap-2 text-[var(--dropp-text)] cursor-pointer">
@@ -787,142 +1269,385 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                   )}
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={isUploadingMedia}
-                  className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2"
-                >
-                  {publishedFeedback ? (
-                    <>
-                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                      <span>{t.actions.save}</span>
-                    </>
-                  ) : (
-                    <span>{t.vendor.publishSubmitBtn}</span>
-                  )}
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSaveDraft}
+                    className="min-h-[48px] px-4 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border-strong)] text-xs font-bold text-[var(--dropp-text)]"
+                  >
+                    {t.vendor.saveDraftBtn}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isUploadingMedia}
+                    className="flex-1 min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2"
+                  >
+                    {publishedFeedback ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                        <span>{t.actions.save}</span>
+                      </>
+                    ) : (
+                      <span>{t.vendor.publishSubmitBtn}</span>
+                    )}
+                  </button>
+                </div>
+                {draftNotice && <p className="text-xs text-[var(--dropp-accent)]">{draftNotice}</p>}
               </form>
             )}
 
-            {/* Shop existing publications */}
-            {shopPosts.length > 0 && (
-              <section className="space-y-3">
+            {/* Mes publications avec sous-onglets */}
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-[var(--dropp-text)]">
-                  {t.profile.tabPosts} ({shopPosts.length})
+                  Mes publications ({shopPosts.length})
                 </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {shopPosts.map((post) => {
-                    const deleted = isPostDeleted(post);
-                    const isPinned = myShop?.pinnedPostId === post.postId;
-                    return (
-                      <div
-                        key={post.postId}
-                        className="rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] overflow-hidden flex flex-col"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onWatchPost(post.postId)}
-                          className="text-left group"
-                        >
-                          <div className="relative aspect-[4/3] bg-black">
-                            <img
-                              src={buildCloudinaryMediaUrl(post.posterUrl, {
-                                dataSaver,
-                                isThumbnail: true,
-                              })}
-                              alt={post.title}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                            />
-                            <Play
-                              className="w-4 h-4 text-white absolute top-2 right-2 drop-shadow"
-                              aria-hidden="true"
-                            />
-                            <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/80 text-[10px] font-semibold text-white">
-                              {deleted ? 'Supprimé (archive 14j)' : post.status}
-                            </span>
-                            {isPinned && (
-                              <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-[#FF5A1F] text-[10px] font-bold text-white">
-                                Épinglé
-                              </span>
-                            )}
-                          </div>
-                          <div className="p-2.5 space-y-1">
-                            <div className="text-xs font-semibold text-[var(--dropp-text)] line-clamp-2">
-                              {post.title}
-                            </div>
-                            <div className="text-xs font-bold text-[var(--dropp-accent)] tabular-nums">
-                              {formatFcfa(post.priceFcfa)}
-                            </div>
-                          </div>
-                        </button>
+                <span className="text-[11px] text-[var(--dropp-muted)] inline-flex items-center gap-1">
+                  <Lock className="w-3 h-3" aria-hidden="true" />
+                  <span>{t.vendor.lockedNotice}</span>
+                </span>
+              </div>
 
-                        {!deleted && isApprovedVendor && (
-                          <div className="px-2.5 pb-2.5 pt-1 mt-auto border-t border-[var(--dropp-border)] space-y-1.5">
-                            {onReducePostPrice && (
-                              <div className="flex items-center gap-1.5">
-                                <input
-                                  type="number"
-                                  min={500}
-                                  max={Math.max(500, post.priceFcfa - 1)}
-                                  value={priceDrafts[post.postId] ?? ''}
-                                  onChange={(e) =>
-                                    setPriceDrafts((prev) => ({
-                                      ...prev,
-                                      [post.postId]: e.target.value,
-                                    }))
-                                  }
-                                  placeholder={`< ${post.priceFcfa}`}
-                                  aria-label={`Baisser prix ${post.title}`}
-                                  className="flex-1 min-w-0 min-h-[34px] px-2 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-[11px] text-[var(--dropp-text)]"
+              <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                {(
+                  [
+                    { id: 'published' as const, label: `${t.vendor.subTabPublished} (${publishedShopPosts.length})` },
+                    { id: 'pending' as const, label: `${t.vendor.subTabPending} (${pendingShopPosts.length})` },
+                    { id: 'rejected' as const, label: `${t.vendor.subTabRejected} (${rejectedShopPosts.length})` },
+                    { id: 'drafts' as const, label: `${t.vendor.subTabDrafts} (${savedDrafts.length})` },
+                    { id: 'archived' as const, label: `${t.vendor.subTabArchived} (${archivedShopPosts.length})` },
+                  ] as const
+                ).map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setPubSubTab(sub.id)}
+                    className={`min-h-[34px] px-3 rounded-xl border text-xs font-semibold whitespace-nowrap ${
+                      pubSubTab === sub.id
+                        ? 'border-[#FF5A1F] bg-[#FF5A1F]/15 text-[var(--dropp-text)]'
+                        : 'border-[var(--dropp-border)] bg-[var(--dropp-surface)] text-[var(--dropp-muted)]'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+
+              {pubSubTab === 'drafts' ? (
+                savedDrafts.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-[var(--dropp-muted)]">Aucun brouillon local.</p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {savedDrafts.map((draft) => (
+                      <div
+                        key={draft.id}
+                        className="p-3.5 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-[var(--dropp-text)] truncate">{draft.title}</div>
+                          <div className="text-[11px] text-[var(--dropp-muted)]">
+                            {draft.category} · {draft.savedAt.slice(0, 10)}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleResumeDraft(draft)}
+                            className="min-h-[32px] px-2.5 rounded-lg bg-[#FF5A1F] text-white font-semibold"
+                          >
+                            {t.vendor.resumeDraftBtn}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => persistDrafts(savedDrafts.filter((d) => d.id !== draft.id))}
+                            className="min-h-[32px] px-2 rounded-lg border border-[var(--dropp-border)] text-[#FCA5A5]"
+                            aria-label={t.vendor.deleteDraftBtn}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : (
+                (() => {
+                  const list =
+                    pubSubTab === 'published'
+                      ? publishedShopPosts
+                      : pubSubTab === 'pending'
+                        ? pendingShopPosts
+                        : pubSubTab === 'rejected'
+                          ? rejectedShopPosts
+                          : archivedShopPosts;
+                  if (list.length === 0) {
+                    return (
+                      <p className="py-8 text-center text-xs text-[var(--dropp-muted)]">
+                        Aucune publication dans cet onglet.
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {list.map((post) => {
+                        const deleted = isPostDeleted(post);
+                        const isPinned = myShop?.pinnedPostId === post.postId;
+                        const activePromo = getEffectivePromoPercent(post);
+                        const countdown = activePromo > 0 ? formatPromoCountdown(post.promoExpiresAt) : '';
+                        return (
+                          <div
+                            key={post.postId}
+                            className="rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] overflow-hidden flex flex-col"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onWatchPost(post.postId)}
+                              className="text-left group"
+                            >
+                              <div className="relative aspect-[4/3] bg-black">
+                                <img
+                                  src={buildCloudinaryMediaUrl(post.posterUrl, {
+                                    dataSaver,
+                                    isThumbnail: true,
+                                  })}
+                                  alt={post.title}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                                 />
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    const nextPrice = Number(priceDrafts[post.postId]);
-                                    if (!nextPrice) return;
-                                    const ok = await onReducePostPrice(post.postId, nextPrice);
-                                    if (ok) {
-                                      setPriceDrafts((prev) => ({ ...prev, [post.postId]: '' }));
-                                    }
-                                  }}
-                                  className="min-h-[34px] px-2.5 rounded-lg bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] text-[11px] font-semibold text-[var(--dropp-text)]"
-                                >
-                                  Baisser
-                                </button>
+                                <Play
+                                  className="w-4 h-4 text-white absolute top-2 right-2 drop-shadow"
+                                  aria-hidden="true"
+                                />
+                                <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/80 text-[10px] font-semibold text-white">
+                                  {deleted
+                                    ? t.vendor.deletedTombstone
+                                    : post.isAvailable === false
+                                      ? t.vendor.unavailableBadge
+                                      : post.status === 'archived'
+                                        ? t.vendor.subTabArchived
+                                        : post.status === 'pending'
+                                          ? t.vendor.subTabPending
+                                          : post.status === 'rejected'
+                                            ? t.vendor.subTabRejected
+                                            : t.vendor.subTabPublished}
+                                </span>
+                                {isPinned && (
+                                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-[#FF5A1F] text-[10px] font-bold text-white">
+                                    Épinglé
+                                  </span>
+                                )}
+                              </div>
+                              <div className="p-2.5 space-y-1">
+                                <div className="text-xs font-semibold text-[var(--dropp-text)] line-clamp-2">
+                                  {post.title}
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-bold text-[var(--dropp-accent)] tabular-nums">
+                                    {formatFcfa(post.priceFcfa)}
+                                  </span>
+                                  {activePromo > 0 && (
+                                    <span className="text-[10px] font-bold text-emerald-500">
+                                      -{activePromo}%{countdown ? ` · ${countdown}` : ''}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-3 text-[10px] text-[var(--dropp-muted)] tabular-nums pt-0.5">
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <Eye className="w-3 h-3" aria-hidden="true" />
+                                    {post.viewsCount ?? 0} {t.vendor.statViews.toLowerCase()}
+                                  </span>
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <Share2 className="w-3 h-3" aria-hidden="true" />
+                                    {post.sharesCount} {t.vendor.statShares.toLowerCase()}
+                                  </span>
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <ShoppingBag className="w-3 h-3" aria-hidden="true" />
+                                    {post.salesCount ?? 0} {t.vendor.statSales.toLowerCase()}
+                                  </span>
+                                </div>
+                              </div>
+                            </button>
+
+                            {post.status === 'rejected' && post.rejectionReason && (
+                              <div className="mx-2.5 mb-2 p-2 rounded-lg bg-[#E5484D]/15 border border-[#E5484D]/35 text-[11px] text-[#FCA5A5]">
+                                Motif : {post.rejectionReason}
                               </div>
                             )}
-                            <div className="flex items-center gap-1.5">
-                              {onUpdateShopSettings && (
-                                <button
-                                  type="button"
-                                  onClick={() => onUpdateShopSettings({ pinnedPostId: post.postId })}
-                                  className="flex-1 min-h-[32px] px-2 rounded-lg bg-[var(--dropp-bg)] border border-[var(--dropp-border)] text-[11px] font-semibold text-[var(--dropp-text)] inline-flex items-center justify-center gap-1"
-                                >
-                                  <Pin className="w-3 h-3 text-[var(--dropp-accent)]" aria-hidden="true" />
-                                  <span>{isPinned ? 'Épinglé' : 'Épingler'}</span>
-                                </button>
-                              )}
-                              {onSoftDeletePost && (
-                                <button
-                                  type="button"
-                                  onClick={() => onSoftDeletePost(post.postId)}
-                                  aria-label={`Supprimer ${post.title}`}
-                                  className="min-h-[32px] px-2.5 rounded-lg border border-[#E5484D]/40 text-[11px] font-semibold text-[#FCA5A5] inline-flex items-center gap-1"
-                                >
-                                  <Trash2 className="w-3 h-3" aria-hidden="true" />
-                                  <span>Archiver</span>
-                                </button>
-                              )}
-                            </div>
+
+                            {!deleted && isApprovedVendor && post.status !== 'rejected' && (
+                              <div className="px-2.5 pb-2.5 pt-1.5 mt-auto border-t border-[var(--dropp-border)] space-y-1.5">
+                                {onReducePostPrice && (
+                                  <div className="flex items-center gap-1.5">
+                                    <input
+                                      type="number"
+                                      min={500}
+                                      max={Math.max(500, post.priceFcfa - 1)}
+                                      value={priceDrafts[post.postId] ?? ''}
+                                      onChange={(e) =>
+                                        setPriceDrafts((prev) => ({
+                                          ...prev,
+                                          [post.postId]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder={`< ${post.priceFcfa}`}
+                                      aria-label={`Baisser prix ${post.title}`}
+                                      className="flex-1 min-w-0 min-h-[34px] px-2 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-[11px] text-[var(--dropp-text)]"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        const nextPrice = Number(priceDrafts[post.postId]);
+                                        if (!nextPrice) return;
+                                        const ok = await onReducePostPrice(post.postId, nextPrice);
+                                        if (ok) {
+                                          setPriceDrafts((prev) => ({ ...prev, [post.postId]: '' }));
+                                        }
+                                      }}
+                                      className="min-h-[34px] px-2.5 rounded-lg bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] text-[11px] font-semibold text-[var(--dropp-text)]"
+                                    >
+                                      Baisser
+                                    </button>
+                                  </div>
+                                )}
+
+                                {onUpdatePostDetails && (
+                                  editingDescId === post.postId ? (
+                                    <div className="space-y-1">
+                                      <textarea
+                                        rows={2}
+                                        value={descDrafts[post.postId] ?? post.description}
+                                        onChange={(e) =>
+                                          setDescDrafts((prev) => ({
+                                            ...prev,
+                                            [post.postId]: e.target.value,
+                                          }))
+                                        }
+                                        className="w-full p-2 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-[11px] text-[var(--dropp-text)]"
+                                      />
+                                      <div className="flex gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            const txt = (descDrafts[post.postId] ?? post.description).trim();
+                                            if (txt.length < 5) return;
+                                            const ok = await onUpdatePostDetails(post.postId, txt);
+                                            if (ok) setEditingDescId(null);
+                                          }}
+                                          className="flex-1 min-h-[30px] rounded-lg bg-[#FF5A1F] text-white text-[11px] font-bold"
+                                        >
+                                          {t.actions.save}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditingDescId(null)}
+                                          className="min-h-[30px] px-2.5 rounded-lg border border-[var(--dropp-border)] text-[11px]"
+                                        >
+                                          {t.actions.cancel}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setDescDrafts((prev) => ({
+                                          ...prev,
+                                          [post.postId]: post.description,
+                                        }));
+                                        setEditingDescId(post.postId);
+                                      }}
+                                      className="w-full min-h-[30px] px-2 rounded-lg bg-[var(--dropp-bg)] border border-[var(--dropp-border)] text-[11px] font-semibold text-[var(--dropp-text)] text-left truncate"
+                                    >
+                                      Modifier la description
+                                    </button>
+                                  )
+                                )}
+
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {onTogglePostAvailability && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onTogglePostAvailability(post.postId, post.isAvailable === false)
+                                      }
+                                      className="flex-1 min-h-[32px] px-2 rounded-lg bg-[var(--dropp-bg)] border border-[var(--dropp-border)] text-[10px] font-semibold text-[var(--dropp-text)] inline-flex items-center justify-center gap-1"
+                                    >
+                                      {post.isAvailable === false ? (
+                                        <Eye className="w-3 h-3 text-emerald-500" aria-hidden="true" />
+                                      ) : (
+                                        <EyeOff className="w-3 h-3 text-[#F5A524]" aria-hidden="true" />
+                                      )}
+                                      <span>
+                                        {post.isAvailable === false
+                                          ? t.vendor.makeAvailableBtn
+                                          : t.vendor.makeUnavailableBtn}
+                                      </span>
+                                    </button>
+                                  )}
+                                  {onUpdateShopSettings && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onUpdateShopSettings({ pinnedPostId: post.postId })}
+                                      className="min-h-[32px] px-2 rounded-lg bg-[var(--dropp-bg)] border border-[var(--dropp-border)] text-[10px] font-semibold text-[var(--dropp-text)] inline-flex items-center gap-1"
+                                    >
+                                      <Pin className="w-3 h-3 text-[var(--dropp-accent)]" aria-hidden="true" />
+                                      <span>{isPinned ? 'Épinglé' : 'Épingler'}</span>
+                                    </button>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                  {onArchivePost && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onArchivePost(post.postId, post.status !== 'archived')
+                                      }
+                                      className="flex-1 min-h-[32px] px-2 rounded-lg bg-[var(--dropp-bg)] border border-[var(--dropp-border)] text-[10px] font-semibold text-[var(--dropp-text)] inline-flex items-center justify-center gap-1"
+                                    >
+                                      <Archive className="w-3 h-3" aria-hidden="true" />
+                                      <span>
+                                        {post.status === 'archived'
+                                          ? t.vendor.unarchiveBtn
+                                          : t.vendor.archiveBtn}
+                                      </span>
+                                    </button>
+                                  )}
+                                  {onSoftDeletePost && (
+                                    confirmDeleteId === post.postId ? (
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          await onSoftDeletePost(post.postId);
+                                          setConfirmDeleteId(null);
+                                        }}
+                                        className="min-h-[32px] px-2.5 rounded-lg bg-[#E5484D] text-white text-[10px] font-bold"
+                                      >
+                                        Confirmer ?
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteId(post.postId)}
+                                        aria-label={`Supprimer ${post.title}`}
+                                        className="min-h-[32px] px-2.5 rounded-lg border border-[#E5484D]/40 text-[10px] font-semibold text-[#FCA5A5] inline-flex items-center gap-1"
+                                      >
+                                        <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                        <span>{t.vendor.deleteBtn}</span>
+                                      </button>
+                                    )
+                                  )}
+                                </div>
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
+                        );
+                      })}
+                    </div>
+                  );
+                })()
+              )}
+            </section>
           </div>
         )}
 
@@ -941,7 +1666,9 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                 const draft = trackingDrafts[order.orderId] || {
                   carrierName: order.carrierName || 'Finexs',
                   sealCode: order.sealCode || '',
-                  departureWeightKg: order.departureWeightKg ? String(order.departureWeightKg) : '',
+                  waybillNumber: order.waybillNumber || '',
+                  courierName: order.courierName || '',
+                  courierPhone: order.courierPhone || '',
                 };
                 return (
                   <div
@@ -967,9 +1694,9 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                       <div className="p-3 rounded-xl bg-[var(--dropp-bg)] border border-[var(--dropp-border)] space-y-2">
                         <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--dropp-text)]">
                           <Truck className="w-3.5 h-3.5 text-[var(--dropp-accent)]" aria-hidden="true" />
-                          <span>Bordereau & Scellé d’expédition</span>
+                          <span>Bordereau, Transporteur & Coursier</span>
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                           <input
                             type="text"
                             value={draft.carrierName}
@@ -985,30 +1712,41 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                           />
                           <input
                             type="text"
-                            value={draft.sealCode}
+                            value={draft.waybillNumber}
                             onChange={(e) =>
                               setTrackingDrafts((prev) => ({
                                 ...prev,
-                                [order.orderId]: { ...draft, sealCode: e.target.value },
+                                [order.orderId]: { ...draft, waybillNumber: e.target.value },
                               }))
                             }
-                            placeholder="N° Scellé"
-                            aria-label="Numéro de scellé"
+                            placeholder="N° Bordereau / Reçu"
+                            aria-label="Numéro de bordereau"
                             className="min-h-[38px] px-2.5 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
                           />
                           <input
-                            type="number"
-                            min={0}
-                            step={0.5}
-                            value={draft.departureWeightKg}
+                            type="text"
+                            value={draft.courierName}
                             onChange={(e) =>
                               setTrackingDrafts((prev) => ({
                                 ...prev,
-                                [order.orderId]: { ...draft, departureWeightKg: e.target.value },
+                                [order.orderId]: { ...draft, courierName: e.target.value },
                               }))
                             }
-                            placeholder="Poids départ (kg)"
-                            aria-label="Poids départ en kg"
+                            placeholder="Nom du coursier"
+                            aria-label="Nom du coursier"
+                            className="min-h-[38px] px-2.5 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
+                          />
+                          <input
+                            type="tel"
+                            value={draft.courierPhone}
+                            onChange={(e) =>
+                              setTrackingDrafts((prev) => ({
+                                ...prev,
+                                [order.orderId]: { ...draft, courierPhone: e.target.value },
+                              }))
+                            }
+                            placeholder="Tél coursier (6XXXXXXXX)"
+                            aria-label="Téléphone du coursier"
                             className="min-h-[38px] px-2.5 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
                           />
                         </div>
@@ -1018,10 +1756,9 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                             onClick={() =>
                               onAssignOrderTracking(order.orderId, {
                                 carrierName: draft.carrierName.trim() || undefined,
-                                sealCode: draft.sealCode.trim() || undefined,
-                                departureWeightKg: draft.departureWeightKg
-                                  ? Number(draft.departureWeightKg)
-                                  : undefined,
+                                waybillNumber: draft.waybillNumber.trim() || undefined,
+                                courierName: draft.courierName.trim() || undefined,
+                                courierPhone: draft.courierPhone.trim() || undefined,
                               })
                             }
                             className="min-h-[34px] px-3 rounded-lg bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] text-[11px] font-semibold text-[var(--dropp-text)]"
@@ -1058,10 +1795,9 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                             onClick={() =>
                               onUpdateOrderStatus(order.orderId, 'delivering', {
                                 carrierName: draft.carrierName.trim() || undefined,
-                                sealCode: draft.sealCode.trim() || undefined,
-                                departureWeightKg: draft.departureWeightKg
-                                  ? Number(draft.departureWeightKg)
-                                  : undefined,
+                                waybillNumber: draft.waybillNumber.trim() || undefined,
+                                courierName: draft.courierName.trim() || undefined,
+                                courierPhone: draft.courierPhone.trim() || undefined,
                               })
                             }
                             className="min-h-[38px] px-3.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold inline-flex items-center gap-1.5"
@@ -1176,13 +1912,17 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!promoTitle.trim()) return;
-                  const hrs = Math.max(1, Number(promoHours) || 24);
+                  const parsedEnd = promoEndInput ? new Date(promoEndInput) : null;
+                  const expiresAt =
+                    parsedEnd && !Number.isNaN(parsedEnd.getTime())
+                      ? parsedEnd.toISOString()
+                      : new Date(Date.now() + 48 * 3600 * 1000).toISOString();
                   const ok = await onCreatePromo({
                     title: promoTitle.trim(),
                     discountType: promoType,
                     discountValue: Math.max(1, Number(promoValue) || 10),
                     targetScope: 'all',
-                    expiresAt: new Date(Date.now() + hrs * 3600 * 1000).toISOString(),
+                    expiresAt,
                   });
                   if (ok) {
                     setPromoTitle('');
@@ -1225,12 +1965,10 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                     className="min-h-[42px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-[var(--dropp-text)]"
                   />
                   <input
-                    type="number"
-                    min={1}
-                    value={promoHours}
-                    onChange={(e) => setPromoHours(e.target.value)}
-                    placeholder="Durée (heures)"
-                    aria-label="Durée en heures"
+                    type="datetime-local"
+                    value={promoEndInput}
+                    onChange={(e) => setPromoEndInput(e.target.value)}
+                    aria-label="Date de fin de promotion"
                     className="min-h-[42px] px-3 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-[var(--dropp-text)]"
                   />
                 </div>
@@ -1244,10 +1982,14 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
             )}
 
             <div className="space-y-2.5">
-              {shopPromos.map((pr) => (
+              {shopPromos.map((pr) => {
+                const countdown = formatPromoCountdown(pr.expiresAt);
+                const isExpired = pr.expiresAt ? Date.parse(pr.expiresAt) <= Date.now() : false;
+                const isActive = pr.active && !isExpired;
+                return (
                 <div
                   key={pr.promoId}
-                  className="p-3.5 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex items-center justify-between gap-3 text-xs"
+                  className="p-3.5 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] flex flex-wrap items-center justify-between gap-3 text-xs"
                 >
                   <div>
                     <div className="font-bold text-[var(--dropp-text)]">{pr.title}</div>
@@ -1257,14 +1999,33 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                         : pr.discountType === 'fixed'
                           ? `-${formatFcfa(pr.discountValue)}`
                           : 'Carton offert'}{' '}
-                      · Expire le {pr.expiresAt.slice(0, 10)}
+                      · Fin : {pr.expiresAt.slice(0, 10)}
+                      {countdown ? ` (${countdown})` : ''}
                     </div>
                   </div>
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-500 font-semibold">
-                    {pr.active ? 'Active' : 'Expirée'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded-md font-semibold ${
+                        isActive
+                          ? 'bg-emerald-500/15 text-emerald-500'
+                          : 'bg-[var(--dropp-surface-alt)] text-[var(--dropp-muted)]'
+                      }`}
+                    >
+                      {isActive ? 'Active' : 'Expirée'}
+                    </span>
+                    {isActive && onDeactivatePromo && (
+                      <button
+                        type="button"
+                        onClick={() => onDeactivatePromo(pr.promoId)}
+                        className="min-h-[32px] px-2.5 rounded-lg bg-[#E5484D]/15 text-[#FCA5A5] text-[11px] font-semibold"
+                      >
+                        {t.vendor.removePromoBtn}
+                      </button>
+                    )}
+                  </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -1383,69 +2144,6 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-2 pt-2 border-t border-[var(--dropp-border)]">
-                  <div className="text-xs font-semibold text-[var(--dropp-text)]">
-                    Équipe atelier / magasin ({staffList.length})
-                  </div>
-                  {staffList.map((st, idx) => (
-                    <div key={idx} className="flex items-center justify-between text-xs p-2 rounded-lg bg-[var(--dropp-bg)] border border-[var(--dropp-border)]">
-                      <span>{st.name} · {st.role} · {st.phone}</span>
-                      <button
-                        type="button"
-                        aria-label={`Retirer ${st.name}`}
-                        onClick={() => setStaffList((prev) => prev.filter((_, i) => i !== idx))}
-                        className="text-[#FCA5A5]"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  ))}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <input
-                      type="text"
-                      value={staffName}
-                      onChange={(e) => setStaffName(e.target.value)}
-                      placeholder="Nom collaborateur"
-                      className="min-h-[38px] px-2.5 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
-                    />
-                    <select
-                      value={staffRole}
-                      onChange={(e) => setStaffRole(e.target.value as 'magasinier' | 'caissier' | 'manager')}
-                      aria-label="Rôle collaborateur"
-                      className="min-h-[38px] px-2.5 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
-                    >
-                      <option value="magasinier">Magasinier</option>
-                      <option value="caissier">Caissier</option>
-                      <option value="manager">Manager</option>
-                    </select>
-                    <div className="flex gap-1.5">
-                      <input
-                        type="tel"
-                        value={staffPhone}
-                        onChange={(e) => setStaffPhone(e.target.value)}
-                        placeholder="Téléphone"
-                        className="flex-1 min-w-0 min-h-[38px] px-2.5 rounded-lg bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-xs text-[var(--dropp-text)]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!staffName.trim() || !staffPhone.trim()) return;
-                          setStaffList((prev) => [
-                            ...prev,
-                            { name: staffName.trim(), role: staffRole, phone: staffPhone.trim() },
-                          ]);
-                          setStaffName('');
-                          setStaffPhone('');
-                        }}
-                        aria-label="Ajouter collaborateur"
-                        className="min-h-[38px] px-2.5 rounded-lg bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] text-xs"
-                      >
-                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
                 <button
                   type="button"
                   onClick={async () => {
@@ -1459,7 +2157,6 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                         .split(',')
                         .map((s) => s.trim())
                         .filter(Boolean),
-                      staffMembers: staffList,
                       waybillPinRequired,
                     });
                     setSettingsFeedback(ok ? 'Paramètres boutique enregistrés.' : 'Échec de mise à jour.');
@@ -1490,6 +2187,11 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                 <p className="text-xs text-[var(--dropp-muted)]">
                   Retraits MoMo/OM à 0 FCFA, badge doré, boost algorithmique et alertes RFQ instantanées.
                 </p>
+                {paymentMode === 'sandbox' && (
+                  <p className="text-[11px] font-semibold text-[#9A5B00] dark:text-[#FCD34D]">
+                    {t.cart.testModeBanner}
+                  </p>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {(
                     [
@@ -1586,7 +2288,8 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                         const file = e.target.files?.[0];
                         e.target.value = '';
                         if (!file) return;
-                        const res = await uploadSignedMediaWithProgress(file, 'image', 'cert');
+                        const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+                        const res = await uploadSignedMediaWithProgress(file, isPdf ? 'raw' : 'image', 'cert');
                         if (res.ok) setRccmUrl(res.url);
                       }}
                     />
@@ -1602,7 +2305,8 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                         const file = e.target.files?.[0];
                         e.target.value = '';
                         if (!file) return;
-                        const res = await uploadSignedMediaWithProgress(file, 'image', 'cert');
+                        const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+                        const res = await uploadSignedMediaWithProgress(file, isPdf ? 'raw' : 'image', 'cert');
                         if (res.ok) setNiuUrl(res.url);
                       }}
                     />
