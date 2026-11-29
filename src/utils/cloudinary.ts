@@ -103,12 +103,25 @@ async function fetchUploadSignature(purpose: UploadPurpose): Promise<
     signature?: string;
   };
 
+  const clientCloudName =
+    (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_CLOUDINARY_CLOUD_NAME) || '';
+
   if (!signRes.ok || !sig.configured || !sig.cloudName || !sig.apiKey || !sig.signature || !sig.timestamp) {
+    if (clientCloudName) {
+      return {
+        ok: true,
+        cloudName: clientCloudName,
+        apiKey: '',
+        timestamp: Math.floor(Date.now() / 1000),
+        folder: `dropp/${purpose}`,
+        signature: '',
+      };
+    }
     return {
       ok: false,
       error:
         sig.error ||
-        'Cloudinary n’est pas configuré sur le serveur. Impossible d’enregistrer ce fichier.',
+        'Cloudinary n’est pas configuré sur le serveur ou via VITE_CLOUDINARY_CLOUD_NAME. Impossible d’enregistrer ce fichier.',
     };
   }
 
@@ -136,9 +149,16 @@ export function uploadSignedMediaWithProgress(
 
       const formData = new FormData();
       formData.append('file', file);
-      formData.append('api_key', sig.apiKey);
-      formData.append('timestamp', String(sig.timestamp));
-      formData.append('signature', sig.signature);
+      if (sig.signature) {
+        formData.append('api_key', sig.apiKey);
+        formData.append('timestamp', String(sig.timestamp));
+        formData.append('signature', sig.signature);
+      } else {
+        const defaultPreset =
+          (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_CLOUDINARY_UPLOAD_PRESET) ||
+          'dropp_unsigned';
+        formData.append('upload_preset', defaultPreset);
+      }
       if (sig.folder) {
         formData.append('folder', sig.folder);
       }
