@@ -224,7 +224,7 @@ export const RfqModal: React.FC<RfqModalProps> = ({
       >
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[var(--dropp-border)]">
           <div className="flex items-center gap-2.5 min-w-0">
-            <FileText className="w-5 h-5 text-[#FF5A1F] shrink-0" aria-hidden="true" />
+            <FileText className="w-5 h-5 text-[var(--dropp-accent)] shrink-0" aria-hidden="true" />
             <div className="min-w-0">
               <h2 className="text-base font-bold text-[var(--dropp-text)] truncate">{t.rfq.title}</h2>
               <p className="text-xs text-[var(--dropp-muted)] truncate">{t.rfq.subtitle}</p>
@@ -236,7 +236,7 @@ export const RfqModal: React.FC<RfqModalProps> = ({
               <button
                 type="button"
                 onClick={handleOpenCreate}
-                className="min-h-[38px] px-3.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                className="min-h-[38px] px-3.5 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-[var(--dropp-cta-text)] text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{showCreateForm ? t.actions.cancel : t.rfq.createBtn}</span>
@@ -372,7 +372,7 @@ export const RfqModal: React.FC<RfqModalProps> = ({
                     type="checkbox"
                     checked={isMixedLot}
                     onChange={(e) => setIsMixedLot(e.target.checked)}
-                    className="w-4 h-4 accent-[#FF5A1F]"
+                    className="w-4 h-4 accent-[var(--dropp-accent)]"
                   />
                   <span>{isFrench ? 'Lot panaché / assortiment' : 'Mixed assortment lot'}</span>
                 </label>
@@ -415,7 +415,7 @@ export const RfqModal: React.FC<RfqModalProps> = ({
               <button
                 type="submit"
                 disabled={submittingRfq || uploadingPhoto}
-                className="w-full min-h-[44px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold disabled:opacity-50"
+                className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-[var(--dropp-cta-text)] text-xs font-bold disabled:opacity-50"
               >
                 {submittingRfq ? t.cart.processingBtn : t.rfq.submitRfqBtn}
               </button>
@@ -539,7 +539,7 @@ export const RfqModal: React.FC<RfqModalProps> = ({
                                     </span>
                                   )}
                                   {isFastest && (
-                                    <span className="px-1.5 py-0.5 rounded bg-[#FF5A1F]/15 text-[#FF5A1F] text-[10px] font-bold">
+                                    <span className="px-1.5 py-0.5 rounded bg-[var(--dropp-accent-soft)] text-[var(--dropp-accent)] text-[10px] font-bold">
                                       {isFrench ? 'Plus rapide' : 'Fastest'}
                                     </span>
                                   )}
@@ -565,7 +565,7 @@ export const RfqModal: React.FC<RfqModalProps> = ({
                                     type="button"
                                     disabled={acceptingOfferId === o.offerId}
                                     onClick={() => handleAccept(rfq.rfqId, o.offerId)}
-                                    className="min-h-[36px] px-3 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                                    className="min-h-[36px] px-3 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-[var(--dropp-cta-text)] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                                   >
                                     {acceptingOfferId === o.offerId ? (
                                       <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -635,7 +635,7 @@ export const RfqModal: React.FC<RfqModalProps> = ({
                               <button
                                 type="submit"
                                 disabled={submittingOfferId === rfq.rfqId}
-                                className="min-h-[38px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold disabled:opacity-50"
+                                className="min-h-[38px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-[var(--dropp-cta-text)] text-xs font-bold disabled:opacity-50"
                               >
                                 {t.actions.submit}
                               </button>

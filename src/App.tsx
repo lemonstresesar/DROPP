@@ -6,6 +6,7 @@ import {
   Home,
   Megaphone,
   MessageSquare,
+  Palette,
   Plus,
   RefreshCw,
   ShieldAlert,
@@ -35,6 +36,7 @@ import {
   canViewOwnSalesOrders,
   isAdminUser,
   isApprovedVendorUser,
+  isCourierUser,
   isPendingVendorUser,
   isSuspendedVendor,
 } from './utils/permissions';
@@ -83,6 +85,11 @@ const AdminDashboardScreen = lazy(() =>
     default: m.AdminDashboardScreen,
   }))
 );
+const CourierDashboardScreen = lazy(() =>
+  import('./components/CourierDashboardScreen').then((m) => ({
+    default: m.CourierDashboardScreen,
+  }))
+);
 
 function ScreenSkeleton() {
   return (
@@ -107,7 +114,7 @@ export default function App() {
   } = useNetworkProfile();
 
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
-  const { themePref, setThemePref } = useTheme();
+  const { themePref, setThemePref, palette, togglePalette } = useTheme();
 
   const {
     lang,
@@ -173,6 +180,8 @@ export default function App() {
     rateOrder,
     reorderItems,
     updateOrderStatusByVendor,
+    claimOrderAsCourier,
+    completeDeliveryAsCourier,
     assignOrderTracking,
     initiateMoMoGateway,
     depositToWallet,
@@ -273,9 +282,19 @@ export default function App() {
         replace?: boolean;
       }
     ) => {
-      const nextRouteResolved = isAdminUser(session) ? 'admin' : nextRoute;
-      const nextShopId = nextRouteResolved === 'admin' ? null : (opts?.shopId ?? null);
-      const nextPostId = nextRouteResolved === 'admin' ? null : (opts?.postId ?? null);
+      const nextRouteResolved = isAdminUser(session)
+        ? 'admin'
+        : isCourierUser(session)
+          ? 'courier'
+          : nextRoute;
+      const nextShopId =
+        nextRouteResolved === 'admin' || nextRouteResolved === 'courier'
+          ? null
+          : (opts?.shopId ?? null);
+      const nextPostId =
+        nextRouteResolved === 'admin' || nextRouteResolved === 'courier'
+          ? null
+          : (opts?.postId ?? null);
       if (opts?.vendorTab && nextRouteResolved === 'vendor') {
         setVendorStudioTab(opts.vendorTab);
       }
@@ -330,6 +349,21 @@ export default function App() {
       }
       return;
     }
+    if (isCourierUser(session)) {
+      setShowCartDrawer(false);
+      setOrderPost(null);
+      setDetailPost(null);
+      setCommentsPost(null);
+      setSharePost(null);
+      setStoryShop(null);
+      setShowCreateSheet(false);
+      setShowComparator(false);
+      setShowRfqModal(false);
+      if (appRoute !== 'courier') {
+        navigateTo('courier', { replace: true });
+      }
+      return;
+    }
     if (
       appRoute === 'vendor' &&
       session &&
@@ -355,6 +389,8 @@ export default function App() {
   const showRoleBlockedNotice = () => {
     if (isAdminUser(session)) {
       setUiNotice(t.errors.adminBlocked);
+    } else if (isCourierUser(session)) {
+      setUiNotice(t.errors.courierBlocked);
     } else if (isSuspendedVendor(session)) {
       setUiNotice(t.errors.suspendedBlocked);
     }
@@ -526,8 +562,8 @@ export default function App() {
     <div className="h-dvh w-full bg-[var(--dropp-bg)] text-[var(--dropp-text)] flex overflow-hidden">
       <OfflineBanner isOnline={isOnline} justReconnected={justReconnected} t={t} />
 
-      {/* Desktop Left Sidebar (hidden on full-screen Admin Console) */}
-      {appRoute !== 'admin' && !isAdminUser(session) && (
+      {/* Desktop Left Sidebar (hidden on full-screen Admin & Courier Consoles) */}
+      {appRoute !== 'admin' && appRoute !== 'courier' && !isAdminUser(session) && !isCourierUser(session) && (
       <aside className="hidden lg:flex flex-col w-60 shrink-0 border-r border-[var(--dropp-border)] bg-[var(--dropp-bg)] px-4 py-5 justify-between">
         <div className="space-y-6">
           <div className="px-2">
@@ -586,7 +622,7 @@ export default function App() {
                 <span>{t.nav.messages}</span>
               </span>
               {unreadMessagesCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-[#FF5A1F] text-white text-[10px] font-bold tabular-nums">
+                <span className="px-1.5 py-0.5 rounded-full bg-[var(--dropp-cta-bg)] text-[var(--dropp-cta-text)] text-[10px] font-bold tabular-nums">
                   {unreadMessagesCount}
                 </span>
               )}
@@ -616,7 +652,7 @@ export default function App() {
                   <span>{t.actions.cart}</span>
                 </span>
                 {totalCartQty > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-[#FF5A1F] text-white text-[10px] font-bold tabular-nums">
+                  <span className="px-1.5 py-0.5 rounded-full bg-[var(--dropp-cta-bg)] text-[var(--dropp-cta-text)] text-[10px] font-bold tabular-nums">
                     {totalCartQty}
                   </span>
                 )}
@@ -626,6 +662,26 @@ export default function App() {
         </div>
 
         <div className="space-y-3 border-t border-[var(--dropp-border)] pt-4">
+          <button
+            type="button"
+            data-testid="toggle-pdf-palette"
+            onClick={togglePalette}
+            aria-pressed={palette === 'pdf'}
+            className={`w-full min-h-[42px] px-3 rounded-xl border flex items-center justify-between text-xs font-semibold transition-colors ${
+              palette === 'pdf'
+                ? 'bg-[var(--dropp-accent-soft)] border-[var(--dropp-accent)] text-[var(--dropp-accent)]'
+                : 'bg-[var(--dropp-surface)] border-[var(--dropp-border)] text-[var(--dropp-text)] hover:border-[var(--dropp-border-strong)]'
+            }`}
+          >
+            <span className="inline-flex items-center gap-2">
+              <Palette className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
+              <span>{lang === 'en' ? 'PDF Colors' : 'Couleurs PDF'}</span>
+            </span>
+            <span className="font-bold">
+              {palette === 'pdf' ? 'ON' : 'OFF'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={toggleManualDataSaver}
@@ -668,7 +724,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowAuthModal(true)}
-              className="w-full min-h-[44px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold transition-colors"
+              className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-[var(--dropp-cta-text)] text-xs font-bold transition-colors"
             >
               {t.auth.loginSubmit}
             </button>
@@ -705,7 +761,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => retryProfileLoad()}
-                    className="min-h-[34px] px-2.5 rounded-lg bg-[#FF5A1F] text-white font-bold inline-flex items-center gap-1"
+                    className="min-h-[34px] px-2.5 rounded-lg bg-[var(--dropp-cta-bg)] text-[var(--dropp-cta-text)] font-bold inline-flex items-center gap-1"
                   >
                     <RefreshCw className="w-3 h-3" aria-hidden="true" />
                     <span>{t.errors.retry}</span>
@@ -715,9 +771,9 @@ export default function App() {
             )}
 
             {(actionError || uiNotice) && (
-              <div className="p-3 rounded-2xl bg-[var(--dropp-elevated)]/95 border border-[#FF5A1F]/60 shadow-xl flex items-center justify-between gap-3 text-xs text-[var(--dropp-text)]">
+              <div className="p-3 rounded-2xl bg-[var(--dropp-elevated)]/95 border border-[var(--dropp-accent)]/60 shadow-xl flex items-center justify-between gap-3 text-xs text-[var(--dropp-text)]">
                 <div className="flex items-start gap-2 min-w-0">
-                  <AlertCircle className="w-4 h-4 text-[#FF5A1F] shrink-0 mt-0.5" aria-hidden="true" />
+                  <AlertCircle className="w-4 h-4 text-[var(--dropp-accent)] shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{actionError || uiNotice}</span>
                 </div>
                 <button
@@ -739,12 +795,13 @@ export default function App() {
         {platformSettings.announcement?.active &&
           platformSettings.announcement.message &&
           appRoute !== 'admin' &&
+          appRoute !== 'courier' &&
           dismissedAnnouncementKey !==
             `${platformSettings.announcement.title}:${platformSettings.announcement.message}` && (
             <div className="shrink-0 z-20 px-3 pt-2 lg:px-6 flex justify-center bg-[var(--dropp-bg)]">
-              <div className="max-w-2xl w-full px-3.5 py-2 rounded-2xl bg-[var(--dropp-elevated)] border border-[#FF5A1F]/45 shadow-sm flex items-center justify-between gap-3 text-xs">
+              <div className="max-w-2xl w-full px-3.5 py-2 rounded-2xl bg-[var(--dropp-elevated)] border border-[var(--dropp-accent)]/45 shadow-sm flex items-center justify-between gap-3 text-xs">
                 <div className="flex items-start gap-2 min-w-0">
-                  <Megaphone className="w-4 h-4 text-[#FF5A1F] shrink-0 mt-0.5" aria-hidden="true" />
+                  <Megaphone className="w-4 h-4 text-[var(--dropp-accent)] shrink-0 mt-0.5" aria-hidden="true" />
                   <div className="min-w-0">
                     {platformSettings.announcement.title && (
                       <div className="font-bold text-[var(--dropp-text)]">
@@ -785,6 +842,8 @@ export default function App() {
                 onChangeLang={setLang}
                 themePref={themePref}
                 onChangeTheme={setThemePref}
+                palette={palette}
+                onTogglePalette={togglePalette}
                 onSignOut={signOutUser}
                 adminUsers={adminUsers}
                 withdrawalRequests={withdrawalRequests}
@@ -828,7 +887,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setShowAuthModal(true)}
-                      className="min-h-[44px] px-4 rounded-xl bg-[#FF5A1F] text-white text-sm font-bold"
+                      className="min-h-[44px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] text-[var(--dropp-cta-text)] text-sm font-bold"
                     >
                       {t.auth.loginSubmit}
                     </button>
@@ -860,7 +919,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setShowAuthModal(true)}
-                    className="min-h-[44px] px-4 rounded-xl bg-[#FF5A1F] text-white text-sm font-bold"
+                    className="min-h-[44px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] text-[var(--dropp-cta-text)] text-sm font-bold"
                   >
                     {t.profile.loginCta}
                   </button>
@@ -884,7 +943,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => navigateTo('admin')}
-                  className="min-h-[44px] px-4 rounded-xl bg-[#FF5A1F] text-white text-sm font-bold"
+                  className="min-h-[44px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] text-[var(--dropp-cta-text)] text-sm font-bold"
                 >
                   {t.profile.openAdminBtn}
                 </button>
@@ -928,10 +987,41 @@ export default function App() {
           )
         )}
 
-        {appRoute === 'feed' && !isAdminUser(session) && (
+        {appRoute === 'courier' && (
+          !authReady || profileLoading ? (
+            <ScreenSkeleton />
+          ) : (
+            <Suspense fallback={<ScreenSkeleton />}>
+              <CourierDashboardScreen
+                t={t}
+                lang={lang}
+                onChangeLang={setLang}
+                themePref={themePref}
+                onChangeTheme={setThemePref}
+                palette={palette}
+                onTogglePalette={togglePalette}
+                onSignOut={signOutUser}
+                session={session}
+                isOnline={isOnline}
+                paymentMode={paymentMode}
+                orders={orders}
+                shops={shops}
+                transactions={transactions}
+                withdrawalRequests={withdrawalRequests}
+                onClaimOrder={claimOrderAsCourier}
+                onCompleteDelivery={completeDeliveryAsCourier}
+                onWithdraw={withdrawFromWallet}
+              />
+            </Suspense>
+          )
+        )}
+
+        {appRoute === 'feed' && !isAdminUser(session) && !isCourierUser(session) && (
           <FeedScreen
             t={t}
             lang={lang}
+            palette={palette}
+            onTogglePalette={togglePalette}
             session={session}
             posts={publishedPosts}
             allPosts={tombstoneAndLivePosts}
@@ -971,7 +1061,7 @@ export default function App() {
           />
         )}
 
-        {appRoute === 'market' && !isAdminUser(session) && (
+        {appRoute === 'market' && !isAdminUser(session) && !isCourierUser(session) && (
           <Suspense fallback={<ScreenSkeleton />}>
             <MarketScreen
               t={t}
@@ -1001,7 +1091,7 @@ export default function App() {
           </Suspense>
         )}
 
-        {appRoute === 'messages' && !isAdminUser(session) && (
+        {appRoute === 'messages' && !isAdminUser(session) && !isCourierUser(session) && (
           <Suspense fallback={<ScreenSkeleton />}>
             <MessagesScreen
               t={t}
@@ -1020,7 +1110,7 @@ export default function App() {
           </Suspense>
         )}
 
-        {(appRoute === 'profile' || appRoute === 'shop') && !isAdminUser(session) && (
+        {(appRoute === 'profile' || appRoute === 'shop') && !isAdminUser(session) && !isCourierUser(session) && (
           <Suspense fallback={<ScreenSkeleton />}>
             <ProfileScreen
               t={t}
@@ -1028,6 +1118,8 @@ export default function App() {
               onChangeLang={setLang}
               themePref={themePref}
               onChangeTheme={setThemePref}
+              palette={palette}
+              onTogglePalette={togglePalette}
               session={session}
               paymentMode={paymentMode}
               firebaseUid={firebaseUid}
@@ -1102,8 +1194,8 @@ export default function App() {
         </div>
       </main>
 
-      {/* Mobile Navigation Bar (hidden on full-screen Admin / Vendor workspaces) */}
-      {appRoute !== 'admin' && appRoute !== 'vendor' && !isAdminUser(session) && (
+      {/* Mobile Navigation Bar (hidden on full-screen Admin / Vendor / Courier workspaces) */}
+      {appRoute !== 'admin' && appRoute !== 'vendor' && appRoute !== 'courier' && !isAdminUser(session) && !isCourierUser(session) && (
       <nav
         aria-label="Navigation mobile"
         className={`lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-[var(--dropp-elevated)]/95 backdrop-blur-md border-t border-[var(--dropp-border)] grid ${
@@ -1141,7 +1233,7 @@ export default function App() {
           >
             <span
               style={{ background: 'var(--dropp-gradient)' }}
-              className="w-11 h-8 rounded-xl text-white flex items-center justify-center shadow-md shadow-[#FF5A1F]/25"
+              className="w-11 h-8 rounded-xl text-[var(--dropp-cta-text)] flex items-center justify-center shadow-md"
             >
               <Plus className="w-5 h-5 stroke-[2.6]" aria-hidden="true" />
             </span>
@@ -1158,7 +1250,7 @@ export default function App() {
           <MessageSquare className="w-5 h-5" aria-hidden="true" />
           <span className="text-[10px] font-medium">{t.nav.messages}</span>
           {unreadMessagesCount > 0 && (
-            <span className="absolute top-1 right-4 w-2 h-2 rounded-full bg-[#FF5A1F]" />
+            <span className="absolute top-1 right-4 w-2 h-2 rounded-full bg-[var(--dropp-cta-bg)]" />
           )}
         </button>
 

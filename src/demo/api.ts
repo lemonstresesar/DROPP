@@ -263,6 +263,7 @@ export function getScopedDemoSnapshot(uid: string | null): DemoScopedSnapshot {
   const db = readDemoDb();
   const session = buildUserSessionFromDb(db, uid);
   const isAdmin = session?.role === 'admin';
+  const isCourier = session?.role === 'courier';
   const isVendorOrPending = Boolean(session && (session.role === 'vendor' || session.shopId));
 
   const shops = isAdmin
@@ -312,9 +313,16 @@ export function getScopedDemoSnapshot(uid: string | null): DemoScopedSnapshot {
 
   const orders = (isAdmin
     ? db.orders
-    : db.orders.filter(
-        (o) => o.buyerId === session.uid || (isVendorOrPending && o.vendorOwnerId === session.uid)
-      )
+    : isCourier
+      ? db.orders.filter(
+          (o) =>
+            o.courierId === session.uid ||
+            ((o.status === 'confirmed' || o.status === 'delivering') && !o.courierId) ||
+            o.buyerId === session.uid
+        )
+      : db.orders.filter(
+          (o) => o.buyerId === session.uid || (isVendorOrPending && o.vendorOwnerId === session.uid)
+        )
   )
     .slice()
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -724,11 +732,14 @@ export async function demoCallApi<T = Record<string, unknown>>(
       }
 
       if (action === 'checkout') {
-        if (session.role === 'admin') {
+        if (session.role === 'admin' || session.role === 'courier') {
           return {
             ok: false,
             status: 403,
-            error: 'Le Super Admin modère la plateforme et ne passe pas de commande.',
+            error:
+              session.role === 'courier'
+                ? 'Un compte livreur ne peut pas passer de commande acheteur.'
+                : 'Le Super Admin modère la plateforme et ne passe pas de commande.',
           };
         }
         const idempotencyKey = String(body.idempotencyKey || '').trim();
@@ -1434,10 +1445,13 @@ export async function demoCallApi<T = Record<string, unknown>>(
           typeof body.waybillPhotoUrl === 'string' ? body.waybillPhotoUrl.trim() : undefined;
         const sealCode = typeof body.sealCode === 'string' ? body.sealCode.trim() : undefined;
 
+        const dispatchToCourierPool = Boolean(body.dispatchToCourierPool);
         const mode = order.deliveryMode || 'intra_city';
         if (nextStatus === 'delivering') {
           if (mode === 'intra_city') {
-            if (!courierName || !courierPhone || courierPhone.replace(/\D/g, '').length < 8) {
+            if (dispatchToCourierPool) {
+              order.courierName = 'Pool Livreurs DROPP';
+            } else if (!courierName || !courierPhone || courierPhone.replace(/\D/g, '').length < 8) {
               return {
                 ok: false,
                 status: 400,
@@ -1445,12 +1459,15 @@ export async function demoCallApi<T = Record<string, unknown>>(
               };
             }
           } else if (mode === 'inter_city') {
-            if (!(carrierName || order.carrierName) || !(waybillNumber || sealCode || order.waybillNumber || order.sealCode)) {
+            if (!dispatchToCourierPool && (!(carrierName || order.carrierName) || !(waybillNumber || sealCode || order.waybillNumber || order.sealCode))) {
               return {
                 ok: false,
                 status: 400,
                 error: 'Agence et numéro de bordereau requis pour une expédition inter-villes.',
               };
+            }
+            if (dispatchToCourierPool) {
+              order.courierName = 'Pool Livreurs DROPP';
             }
           }
         }
@@ -1885,6 +1902,150 @@ export async function demoCallApi<T = Record<string, unknown>>(
           shop.niuNumber = niuNumber;
         }
         return { ok: true, status: 200, data: { ok: true, requestedTier } as unknown as T };
+      }
+
+      if (action === 'courier_claim_order') {
+        if (session.role !== 'courier' || userRecord.disabled) {
+          return { ok: false, status: 403, error: 'Action réservée aux comptes livreurs actifs.' };
+        }
+        const orderId = String(body.orderId || '').trim();
+        const order = db.orders.find((o) => o.orderId === orderId);
+        if (!order) {
+          return { ok: false, status: 404, error: 'Course introuvable.' };
+        }
+        const isClaimable =
+          (order.status === 'confirmed' || (order.status === 'delivering' && !order.courierId)) &&
+          !order.courierId;
+        if (!isClaimable) {
+          return { ok: false, status: 409, error: 'Cette course a déjà été prise par un livreur.' };
+        }
+        const cleanPhone = String(body.courierPhone || order.courierPhone || '699112233').trim();
+        order.courierId = session.uid;
+        order.courierName = session.displayName;
+        order.courierPhone = cleanPhone;
+        order.status = 'delivering';
+        order.shippedAt = order.shippedAt || nowIso;
+        order.courierFeeFcfa = Math.max(1000, order.shippingFeeFcfa || 1500);
+        if (order.deliveryMode !== 'inter_city' && !order.deliveryProofCode) {
+          order.deliveryProofCode = randomProofCode();
+        }
+        if (order.buyerId) {
+          addNotification(db, {
+            userId: order.buyerId,
+            category: 'orders',
+            title: 'Livreur en route',
+            body: `${session.displayName} (${cleanPhone}) a pris en charge la livraison ${orderId}.`,
+            linkRoute: 'profile',
+            targetId: orderId,
+          });
+        }
+        if (order.vendorOwnerId) {
+          addNotification(db, {
+            userId: order.vendorOwnerId,
+            category: 'orders',
+            title: 'Course acceptée par un livreur',
+            body: `${session.displayName} vient récupérer la commande ${orderId}.`,
+            linkRoute: 'vendor',
+            targetId: orderId,
+          });
+        }
+        return {
+          ok: true,
+          status: 200,
+          data: { ok: true, orderId, courierId: session.uid, courierFeeFcfa: order.courierFeeFcfa } as unknown as T,
+        };
+      }
+
+      if (action === 'courier_complete_delivery') {
+        if (session.role !== 'courier' || userRecord.disabled) {
+          return { ok: false, status: 403, error: 'Action réservée aux comptes livreurs actifs.' };
+        }
+        const orderId = String(body.orderId || '').trim();
+        const order = db.orders.find((o) => o.orderId === orderId);
+        if (!order) {
+          return { ok: false, status: 404, error: 'Course introuvable.' };
+        }
+        if (order.courierId !== session.uid || order.status !== 'delivering') {
+          return {
+            ok: false,
+            status: 403,
+            error: 'Seul le livreur assigné peut valider une course en cours.',
+          };
+        }
+
+        if (order.deliveryMode === 'inter_city') {
+          const finalCarrier = String(body.carrierName || order.carrierName || '').trim();
+          const finalWaybill = String(body.waybillNumber || order.waybillNumber || order.sealCode || '').trim();
+          if (!finalCarrier || !finalWaybill) {
+            return {
+              ok: false,
+              status: 400,
+              error: 'Agence et numéro de bordereau requis pour valider le dépôt inter-villes.',
+            };
+          }
+          order.carrierName = finalCarrier;
+          order.waybillNumber = finalWaybill;
+          order.arrivedAtAgencyAt = nowIso;
+        } else {
+          const code = String(body.code || '').trim();
+          if (!order.deliveryProofCode || code !== order.deliveryProofCode) {
+            return { ok: false, status: 400, error: 'Code de remise (4 chiffres) incorrect.' };
+          }
+          order.proofValidatedAt = nowIso;
+        }
+
+        order.status = 'delivered';
+        order.deliveredAt = nowIso;
+        const fee = Math.max(1000, order.courierFeeFcfa || order.shippingFeeFcfa || 1500);
+        order.courierFeeFcfa = fee;
+
+        const cWallet = ensureWallet(db, session.uid);
+        cWallet.availableFcfa += fee;
+        syncUserWalletMirror(db, session.uid);
+
+        db.walletTransactions.unshift({
+          txId: `TX-COUR-${Date.now()}-${nextDemoSeq()}`,
+          userId: session.uid,
+          type: 'escrow_release',
+          amountFcfa: fee,
+          methodLabel: `Course livrée ${order.orderId}`,
+          referenceId: order.orderId,
+          status: 'completed',
+          isSimulated: true,
+          createdAt: nowIso,
+        });
+
+        if (order.buyerId) {
+          addNotification(db, {
+            userId: order.buyerId,
+            category: 'orders',
+            title: 'Colis livré',
+            body: `Votre commande ${orderId} a été remise par ${session.displayName}. Confirmez pour finaliser.`,
+            linkRoute: 'profile',
+            targetId: orderId,
+          });
+        }
+        if (order.vendorOwnerId) {
+          addNotification(db, {
+            userId: order.vendorOwnerId,
+            category: 'orders',
+            title: 'Livraison confirmée par le livreur',
+            body: `${session.displayName} a remis ${orderId} avec preuve validée.`,
+            linkRoute: 'vendor',
+            targetId: orderId,
+          });
+        }
+
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            ok: true,
+            orderId,
+            feeFcfa: fee,
+            availableFcfa: cWallet.availableFcfa,
+          } as unknown as T,
+        };
       }
 
       return { ok: false, status: 400, error: 'Action commerce inconnue.' };

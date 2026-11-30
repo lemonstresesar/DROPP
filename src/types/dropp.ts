@@ -1,4 +1,4 @@
-export type UserRole = 'visitor' | 'client' | 'vendor' | 'admin';
+export type UserRole = 'visitor' | 'client' | 'vendor' | 'courier' | 'admin';
 
 export type VendorStatus = 'none' | 'pending' | 'approved' | 'rejected' | 'suspended';
 
@@ -14,7 +14,7 @@ export type LanguageCode = 'fr' | 'en';
 
 export type NavTab = 'feed' | 'market' | 'messages' | 'profile';
 
-export type AppRoute = 'feed' | 'market' | 'messages' | 'profile' | 'shop' | 'admin' | 'vendor';
+export type AppRoute = 'feed' | 'market' | 'messages' | 'profile' | 'shop' | 'admin' | 'vendor' | 'courier';
 
 export type FeedSubTab = 'following' | 'foryou';
 
@@ -199,7 +199,7 @@ export interface PostComment {
   postId: string;
   authorId: string;
   authorName: string;
-  authorRole?: 'client' | 'vendor' | 'admin';
+  authorRole?: 'client' | 'vendor' | 'admin' | 'courier';
   parentId?: string;
   isVerifiedPurchase?: boolean;
   likesCount?: number;
@@ -356,8 +356,10 @@ export interface OrderRecord {
   deliveryLocationType?: DeliveryLocationType;
   deliveryMode?: 'pickup' | 'intra_city' | 'inter_city';
   carrierName?: string;
+  courierId?: string;
   courierName?: string;
   courierPhone?: string;
+  courierFeeFcfa?: number;
   deliveryProofCode?: string;
   sealCode?: string;
   waybillNumber?: string;

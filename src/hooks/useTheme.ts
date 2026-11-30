@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 export type ThemePreference = 'dark' | 'light' | 'system';
+export type ColorPalette = 'classic' | 'pdf';
 
 const THEME_STORAGE_KEY = 'dropp_theme_v1';
+const PALETTE_STORAGE_KEY = 'dropp_palette_v1';
 
 function getInitialTheme(): ThemePreference {
   try {
@@ -16,8 +18,21 @@ function getInitialTheme(): ThemePreference {
   return 'dark';
 }
 
+function getInitialPalette(): ColorPalette {
+  try {
+    const saved = localStorage.getItem(PALETTE_STORAGE_KEY);
+    if (saved === 'pdf' || saved === 'classic') {
+      return saved;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return 'classic';
+}
+
 export function useTheme() {
   const [themePref, setThemePref] = useState<ThemePreference>(getInitialTheme);
+  const [palette, setPalette] = useState<ColorPalette>(getInitialPalette);
   const [systemDark, setSystemDark] = useState<boolean>(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return true;
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -43,22 +58,34 @@ export function useTheme() {
       root.classList.remove('dark');
       root.style.colorScheme = 'light';
     }
+    root.setAttribute('data-palette', palette);
 
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
-      themeMeta.setAttribute('content', resolvedTheme === 'dark' ? '#000000' : '#FFFFFF');
+      const darkHex = palette === 'pdf' ? '#040B1B' : '#000000';
+      themeMeta.setAttribute('content', resolvedTheme === 'dark' ? darkHex : '#FFFFFF');
     }
 
     try {
       localStorage.setItem(THEME_STORAGE_KEY, themePref);
+      localStorage.setItem(PALETTE_STORAGE_KEY, palette);
     } catch {
       // Ignore storage write errors
     }
-  }, [themePref, resolvedTheme]);
+
+    window.dispatchEvent(new CustomEvent('dropp:palette-change', { detail: palette }));
+  }, [themePref, resolvedTheme, palette]);
+
+  const togglePalette = useCallback(() => {
+    setPalette((prev) => (prev === 'pdf' ? 'classic' : 'pdf'));
+  }, []);
 
   return {
     themePref,
     resolvedTheme,
     setThemePref,
+    palette,
+    setPalette,
+    togglePalette,
   };
 }

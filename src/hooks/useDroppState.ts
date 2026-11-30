@@ -303,8 +303,10 @@ function normalizeOrderDoc(raw: Record<string, unknown>, id: string): OrderRecor
     deliveryNeighborhood: String(raw.deliveryNeighborhood || 'Akwa'),
     deliveryPhone: String(raw.deliveryPhone || ''),
     carrierName: typeof raw.carrierName === 'string' ? raw.carrierName : undefined,
+    courierId: typeof raw.courierId === 'string' ? raw.courierId : undefined,
     courierName: typeof raw.courierName === 'string' ? raw.courierName : undefined,
     courierPhone: typeof raw.courierPhone === 'string' ? raw.courierPhone : undefined,
+    courierFeeFcfa: typeof raw.courierFeeFcfa === 'number' ? raw.courierFeeFcfa : undefined,
     deliveryProofCode: typeof raw.deliveryProofCode === 'string' ? raw.deliveryProofCode : undefined,
     sealCode: typeof raw.sealCode === 'string' ? raw.sealCode : undefined,
     waybillNumber: typeof raw.waybillNumber === 'string' ? raw.waybillNumber : undefined,
@@ -1071,7 +1073,14 @@ export function useDroppState(isOnline: boolean) {
             const data = snap.data() as Record<string, unknown>;
             const cur = sessionRef.current;
             if (!cur) return;
-            const remoteRole = data.role === 'admin' ? 'admin' : data.role === 'vendor' ? 'vendor' : 'client';
+            const remoteRole =
+              data.role === 'admin'
+                ? 'admin'
+                : data.role === 'vendor'
+                  ? 'vendor'
+                  : data.role === 'courier'
+                    ? 'courier'
+                    : 'client';
             const remoteStatus = (data.vendorStatus as UserSession['vendorStatus']) || 'none';
             const remoteShopId = typeof data.shopId === 'string' && data.shopId ? data.shopId : undefined;
             const remoteCert = Boolean(data.isCertified);
@@ -2577,7 +2586,12 @@ export function useDroppState(isOnline: boolean) {
     async (
       orderId: string,
       nextStatus: OrderStatus,
-      tracking?: { carrierName?: string; sealCode?: string; departureWeightKg?: number }
+      tracking?: {
+        carrierName?: string;
+        sealCode?: string;
+        departureWeightKg?: number;
+        dispatchToCourierPool?: boolean;
+      }
     ) => {
       if (!canManageOwnSalesOrders(session)) {
         setActionError('Action réservée aux vendeurs approuvés non suspendus.');
@@ -2597,6 +2611,53 @@ export function useDroppState(isOnline: boolean) {
       if (!res.ok && res.error) setActionError(res.error);
     },
     [callApiWithAuth, orders, session]
+  );
+
+  const claimOrderAsCourier = useCallback(
+    async (orderId: string, courierPhone?: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!session || session.role !== 'courier') {
+        return { ok: false, error: 'Action réservée aux comptes livreurs.' };
+      }
+      const res = await callApiWithAuth('/api/commerce/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'courier_claim_order',
+          orderId,
+          ...(courierPhone ? { courierPhone } : {}),
+        }),
+      });
+      if (!res.ok) {
+        if (res.error) setActionError(res.error);
+        return { ok: false, error: res.error };
+      }
+      return { ok: true };
+    },
+    [callApiWithAuth, session]
+  );
+
+  const completeDeliveryAsCourier = useCallback(
+    async (
+      orderId: string,
+      payload: { code?: string; carrierName?: string; waybillNumber?: string }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!session || session.role !== 'courier') {
+        return { ok: false, error: 'Action réservée aux comptes livreurs.' };
+      }
+      const res = await callApiWithAuth('/api/commerce/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'courier_complete_delivery',
+          orderId,
+          ...payload,
+        }),
+      });
+      if (!res.ok) {
+        if (res.error) setActionError(res.error);
+        return { ok: false, error: res.error };
+      }
+      return { ok: true };
+    },
+    [callApiWithAuth, session]
   );
 
   const assignOrderTracking = useCallback(
@@ -4250,6 +4311,8 @@ export function useDroppState(isOnline: boolean) {
     rateOrder,
     reorderItems,
     updateOrderStatusByVendor,
+    claimOrderAsCourier,
+    completeDeliveryAsCourier,
     assignOrderTracking,
     initiateMoMoGateway,
     depositToWallet,

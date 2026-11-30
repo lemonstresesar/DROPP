@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Heart,
   MessageCircle,
+  Palette,
   Pause,
   Play,
   Plus,
@@ -18,6 +19,7 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
+import type { ColorPalette } from '../hooks/useTheme';
 import type { DroppDictionary } from '../i18n/translations';
 import type { FeedPost, FeedSubTab, LanguageCode, ShopProfile, UserSession } from '../types/dropp';
 import { formatCompactCount, formatFcfa } from '../utils/formatters';
@@ -36,6 +38,8 @@ import { DemoModeBadge } from './DemoModeBadge';
 interface FeedScreenProps {
   t: DroppDictionary;
   lang: LanguageCode;
+  palette?: ColorPalette;
+  onTogglePalette?: () => void;
   session: UserSession | null;
   posts: FeedPost[];
   allPosts?: FeedPost[];
@@ -77,6 +81,8 @@ interface HeartBurst {
 export const FeedScreen: React.FC<FeedScreenProps> = ({
   t,
   lang,
+  palette = 'classic',
+  onTogglePalette,
   session,
   posts,
   allPosts,
@@ -340,7 +346,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                 {videoMuted ? (
                   <VolumeX className="w-4 h-4" aria-hidden="true" />
                 ) : (
-                  <Volume2 className="w-4 h-4 text-[#FF5A1F]" aria-hidden="true" />
+                  <Volume2 className="w-4 h-4 text-[var(--dropp-cta-bg)]" aria-hidden="true" />
                 )}
               </button>
             )}
@@ -365,7 +371,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
 
           <nav
             aria-label="Flux"
-            className="flex items-center gap-5 pointer-events-auto"
+            className="flex items-center gap-3 sm:gap-5 pointer-events-auto"
           >
             <button
               type="button"
@@ -373,13 +379,13 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                 setSubTab('following');
                 setActiveIndex(0);
               }}
-              className={`min-h-[44px] px-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 relative ${
+              className={`min-h-[44px] px-1.5 sm:px-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 relative ${
                 subTab === 'following' ? 'text-white' : 'text-zinc-400 hover:text-white'
               }`}
             >
               {t.feed.following}
               {subTab === 'following' && (
-                <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-0.5 bg-[#FF5A1F] rounded-full" />
+                <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-0.5 bg-[var(--dropp-cta-bg)] rounded-full" />
               )}
             </button>
 
@@ -389,25 +395,44 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                 setSubTab('foryou');
                 setActiveIndex(0);
               }}
-              className={`min-h-[44px] px-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 relative ${
+              className={`min-h-[44px] px-1.5 sm:px-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 relative ${
                 subTab === 'foryou' ? 'text-white' : 'text-zinc-400 hover:text-white'
               }`}
             >
               {t.feed.forYou}
               {subTab === 'foryou' && (
-                <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-0.5 bg-[#FF5A1F] rounded-full" />
+                <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-0.5 bg-[var(--dropp-cta-bg)] rounded-full" />
               )}
             </button>
           </nav>
 
-          <button
-            type="button"
-            onClick={onOpenSearch}
-            aria-label={t.feed.searchPlaceholder}
-            className="pointer-events-auto min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-white hover:bg-white/10 transition-colors"
-          >
-            <Search className="w-5 h-5" aria-hidden="true" />
-          </button>
+          <div className="shrink-0 flex items-center gap-0.5 pointer-events-auto">
+            {onTogglePalette && (
+              <button
+                type="button"
+                data-testid="mobile-toggle-pdf-palette"
+                onClick={onTogglePalette}
+                aria-pressed={palette === 'pdf'}
+                aria-label={t.profile.paletteLabel}
+                title={t.profile.paletteLabel}
+                className={`min-w-[38px] min-h-[38px] flex items-center justify-center rounded-full transition-colors ${
+                  palette === 'pdf'
+                    ? 'bg-[var(--dropp-cta-bg)] text-[var(--dropp-cta-text)]'
+                    : 'text-white hover:bg-white/10'
+                }`}
+              >
+                <Palette className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              aria-label={t.feed.searchPlaceholder}
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full text-white hover:bg-white/10 transition-colors"
+            >
+              <Search className="w-5 h-5" aria-hidden="true" />
+            </button>
+          </div>
         </header>
 
         <div className="flex justify-center pb-1">
@@ -592,7 +617,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                     {(heartBursts[post.postId] || []).map((burst) => (
                       <Heart
                         key={burst.id}
-                        className="absolute w-20 h-20 text-[#FF5A1F] fill-[#FF5A1F] pointer-events-none animate-heart-burst drop-shadow-lg"
+                        className="absolute w-20 h-20 text-[var(--dropp-cta-bg)] fill-[var(--dropp-cta-bg)] pointer-events-none animate-heart-burst drop-shadow-lg"
                         style={{ left: burst.x, top: burst.y }}
                         aria-hidden="true"
                       />
@@ -647,7 +672,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                         onClick={() => handleAuthenticatedAction(() => onToggleFollow(post.shopId))}
                         aria-label={isFollowed ? t.actions.following : `${t.actions.follow} ${post.shopName}`}
                         className={`-mt-3 min-w-[26px] min-h-[26px] w-7 h-7 rounded-full flex items-center justify-center border-2 border-black transition-colors ${
-                          isFollowed ? 'bg-zinc-800 text-white' : 'bg-[#FF5A1F] text-white'
+                          isFollowed ? 'bg-zinc-800 text-white' : 'bg-[var(--dropp-cta-bg)] text-[var(--dropp-cta-text)]'
                         }`}
                       >
                         {isFollowed ? (
@@ -668,7 +693,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                     >
                       <Heart
                         className={`w-7 h-7 transition-transform active:scale-125 ${
-                          isLiked ? 'text-[#FF5A1F] fill-[#FF5A1F]' : 'text-white drop-shadow'
+                          isLiked ? 'text-[var(--dropp-cta-bg)] fill-[var(--dropp-cta-bg)]' : 'text-white drop-shadow'
                         }`}
                         aria-hidden="true"
                       />
@@ -700,7 +725,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                     >
                       <Bookmark
                         className={`w-7 h-7 transition-transform active:scale-110 ${
-                          isBookmarked ? 'text-[#FF5A1F] fill-[#FF5A1F]' : 'text-white drop-shadow'
+                          isBookmarked ? 'text-[var(--dropp-cta-bg)] fill-[var(--dropp-cta-bg)]' : 'text-white drop-shadow'
                         }`}
                         aria-hidden="true"
                       />
@@ -731,11 +756,11 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                         aria-label={`${t.actions.cart} — ${post.title}`}
                         className="relative min-w-[44px] min-h-[44px] flex flex-col items-center justify-center text-white disabled:opacity-45"
                       >
-                        <span className="w-10 h-10 rounded-full bg-black/80 border border-[#FF5A1F]/50 flex items-center justify-center">
-                          <ShoppingBag className="w-5 h-5 text-[#FF5A1F]" aria-hidden="true" />
+                        <span className="w-10 h-10 rounded-full bg-black/80 border border-[var(--dropp-cta-bg)]/50 flex items-center justify-center">
+                          <ShoppingBag className="w-5 h-5 text-[var(--dropp-cta-bg)]" aria-hidden="true" />
                         </span>
                         {cartCount > 0 && (
-                          <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FF5A1F] text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
+                          <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--dropp-cta-bg)] text-[10px] font-bold text-[var(--dropp-cta-text)] flex items-center justify-center tabular-nums">
                             {cartCount}
                           </span>
                         )}
@@ -786,7 +811,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                                 e.stopPropagation();
                                 onSearchHashtag?.(part);
                               }}
-                              className="text-[#FF8A5B] font-semibold hover:underline mr-0.5"
+                              className="text-[var(--dropp-cta-bg)] font-semibold hover:underline mr-0.5"
                             >
                               {part}
                             </button>
@@ -810,11 +835,11 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                     </div>
 
                     <div className="flex items-baseline gap-2.5 flex-wrap text-xs text-zinc-200">
-                      <span className="text-base font-bold text-[#FF5A1F] tabular-nums">
+                      <span className="text-base font-bold text-[var(--dropp-cta-bg)] tabular-nums">
                         {formatFcfa(post.priceFcfa)}
                       </span>
                       {activePromoPct > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#FF5A1F]/90 text-white text-[10px] font-bold">
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--dropp-cta-bg)]/95 text-[var(--dropp-cta-text)] text-[10px] font-bold">
                           -{activePromoPct}%{promoCountdown ? ` · ${promoCountdown}` : ''}
                         </span>
                       )}
@@ -834,7 +859,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                         type="button"
                         disabled={!orderable}
                         onClick={() => onOpenOrder(post)}
-                        className="mt-0.5 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] active:scale-[0.98] text-white text-sm font-bold shadow-lg shadow-[#FF5A1F]/25 transition-all whitespace-nowrap disabled:opacity-45"
+                        className="mt-0.5 min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] active:scale-[0.98] text-[var(--dropp-cta-text)] text-sm font-bold shadow-lg transition-all whitespace-nowrap disabled:opacity-45"
                       >
                         {orderable ? t.feed.orderNow : t.vendor.unavailableBadge}
                       </button>
@@ -848,7 +873,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setVisibleCount((prev) => prev + 12)}
-                  className="min-h-[44px] px-6 rounded-xl bg-[#FF5A1F] text-white text-xs font-bold"
+                  className="min-h-[44px] px-6 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-[var(--dropp-cta-text)] text-xs font-bold"
                 >
                   {t.actions.loadMore} ({visiblePosts.length - paginatedPosts.length})
                 </button>

@@ -123,6 +123,8 @@ interface AdminDashboardScreenProps {
   onChangeLang?: (lang: 'fr' | 'en') => void;
   themePref?: 'dark' | 'light' | 'system';
   onChangeTheme?: (pref: 'dark' | 'light' | 'system') => void;
+  palette?: string;
+  onTogglePalette?: () => void;
   onSignOut?: () => void;
   adminUsers: AdminUserRecord[];
   withdrawalRequests: WithdrawalRequestRecord[];

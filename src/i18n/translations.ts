@@ -479,6 +479,9 @@ export interface DroppDictionary {
     themeDark: string;
     themeLight: string;
     themeSystem: string;
+    paletteLabel: string;
+    paletteClassic: string;
+    palettePdf: string;
     settingsTitle: string;
     emptyPosts: string;
     emptyBookmarks: string;
@@ -500,6 +503,33 @@ export interface DroppDictionary {
     helpFaq2Q: string;
     helpFaq2A: string;
   };
+  courier: {
+    title: string;
+    subtitle: string;
+    tabAvailable: string;
+    tabActive: string;
+    tabHistory: string;
+    tabWallet: string;
+    kpiAvailable: string;
+    kpiActive: string;
+    kpiCompleted: string;
+    kpiBalance: string;
+    claimBtn: string;
+    completeBtn: string;
+    pinLabel: string;
+    pinPlaceholder: string;
+    agencyLabel: string;
+    waybillLabel: string;
+    waybillPlaceholder: string;
+    emptyAvailable: string;
+    emptyActive: string;
+    emptyHistory: string;
+    pickupFrom: string;
+    deliverTo: string;
+    feeLabel: string;
+    accessDeniedTitle: string;
+    accessDeniedDesc: string;
+  };
   errors: {
     title: string;
     desc: string;
@@ -511,6 +541,7 @@ export interface DroppDictionary {
     emptyCatalog: string;
     suspendedBlocked: string;
     adminBlocked: string;
+    courierBlocked: string;
     emailUnverified: string;
     writeFailed: string;
     readOnlyOrdersHint: string;
@@ -998,6 +1029,9 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       themeDark: 'Sombre',
       themeLight: 'Clair',
       themeSystem: 'Auto',
+      paletteLabel: 'Couleurs PDF (Bleu nuit & Vert)',
+      paletteClassic: 'Classique (Orange)',
+      palettePdf: 'Officiel PDF',
       settingsTitle: 'Préférences & Réseau',
       emptyPosts: 'Aucune publication pour le moment.',
       emptyBookmarks: 'Aucun favori enregistré.',
@@ -1019,6 +1053,33 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       helpFaq2Q: 'Comment expédier entre Douala et Yaoundé ?',
       helpFaq2A: 'Les fournisseurs expédient via les agences interurbaines (Buca, Finexs, Touristique) ou par coursier local sous 24 à 48 h.',
     },
+    courier: {
+      title: 'Espace Livreur DROPP',
+      subtitle: 'Courses disponibles, remise par code client et gains',
+      tabAvailable: 'Courses dispo',
+      tabActive: 'En livraison',
+      tabHistory: 'Historique',
+      tabWallet: 'Portefeuille',
+      kpiAvailable: 'Courses ouvertes',
+      kpiActive: 'En cours',
+      kpiCompleted: 'Livrées',
+      kpiBalance: 'Solde disponible',
+      claimBtn: 'Accepter la course',
+      completeBtn: 'Valider la livraison',
+      pinLabel: 'Code remise client (4 chiffres)',
+      pinPlaceholder: 'Ex : 4821',
+      agencyLabel: 'Agence de transport',
+      waybillLabel: 'N° Bordereau / Reçu agence',
+      waybillPlaceholder: 'Ex : FIN-2026-8841',
+      emptyAvailable: 'Aucune course disponible pour le moment.',
+      emptyActive: 'Aucune livraison en cours. Acceptez une course ouverte.',
+      emptyHistory: 'Aucune livraison terminée pour l’instant.',
+      pickupFrom: 'Retrait boutique',
+      deliverTo: 'Livraison client',
+      feeLabel: 'Rémunération course',
+      accessDeniedTitle: 'Accès réservé aux livreurs DROPP',
+      accessDeniedDesc: 'Connectez-vous avec un compte livreur pour consulter et livrer des courses.',
+    },
     errors: {
       title: 'Un incident est survenu',
       desc: 'L’interface a rencontré une erreur inattendue. Vos données locales sont préservées.',
@@ -1030,6 +1091,7 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       emptyCatalog: 'Aucune publication disponible dans le catalogue pour l’instant.',
       suspendedBlocked: 'Compte vendeur suspendu : cette action est désactivée.',
       adminBlocked: 'Le compte Super Admin modère la plateforme et n’effectue pas d’achat, de like ou de publication vendeur.',
+      courierBlocked: 'Le compte Livreur gère uniquement ses courses et son portefeuille.',
       emailUnverified: 'Vérifiez votre adresse e-mail via le lien reçu avant de soumettre une commande ou un dossier KYC.',
       writeFailed: 'Échec de l’enregistrement dans la base partagée. Réessayez.',
       readOnlyOrdersHint: 'Mode lecture seule : boutique suspendue, les changements de statut sont bloqués.',
@@ -1515,6 +1577,9 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       themeDark: 'Dark',
       themeLight: 'Light',
       themeSystem: 'Auto',
+      paletteLabel: 'PDF Colors (Navy & Green)',
+      paletteClassic: 'Classic (Orange)',
+      palettePdf: 'Official PDF',
       settingsTitle: 'Preferences & Network',
       emptyPosts: 'No posts yet.',
       emptyBookmarks: 'No saved items yet.',
@@ -1536,6 +1601,33 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       helpFaq2Q: 'How does shipping between Douala and Yaoundé work?',
       helpFaq2A: 'Suppliers ship via intercity coach agencies (Buca, Finexs, Touristique) or local couriers within 24–48h.',
     },
+    courier: {
+      title: 'DROPP Courier Console',
+      subtitle: 'Available delivery runs, buyer PIN handoff & earnings',
+      tabAvailable: 'Open runs',
+      tabActive: 'Delivering',
+      tabHistory: 'History',
+      tabWallet: 'Wallet',
+      kpiAvailable: 'Open runs',
+      kpiActive: 'In transit',
+      kpiCompleted: 'Delivered',
+      kpiBalance: 'Available balance',
+      claimBtn: 'Accept delivery',
+      completeBtn: 'Confirm handoff',
+      pinLabel: 'Buyer delivery PIN (4 digits)',
+      pinPlaceholder: 'e.g. 4821',
+      agencyLabel: 'Coach agency',
+      waybillLabel: 'Waybill / receipt number',
+      waybillPlaceholder: 'e.g. FIN-2026-8841',
+      emptyAvailable: 'No open delivery runs right now.',
+      emptyActive: 'No active deliveries. Claim an open run.',
+      emptyHistory: 'No completed deliveries yet.',
+      pickupFrom: 'Pickup shop',
+      deliverTo: 'Deliver to',
+      feeLabel: 'Delivery payout',
+      accessDeniedTitle: 'DROPP Courier Access Only',
+      accessDeniedDesc: 'Sign in with a courier account to claim and deliver orders.',
+    },
     errors: {
       title: 'Something went wrong',
       desc: 'The interface encountered an unexpected error. Your local cache is safe.',
@@ -1547,6 +1639,7 @@ export const TRANSLATIONS: Record<LanguageCode, DroppDictionary> = {
       emptyCatalog: 'No published items in the catalog yet.',
       suspendedBlocked: 'Suspended vendor account: this action is disabled.',
       adminBlocked: 'Super Admin moderates the platform and does not buy, like, or publish as a vendor.',
+      courierBlocked: 'Courier accounts manage deliveries and earnings only.',
       emailUnverified: 'Please verify your email address before placing orders or submitting KYC.',
       writeFailed: 'Failed to save changes to Firestore. Please retry.',
       readOnlyOrdersHint: 'Read-only mode: shop suspended, status changes are blocked.',

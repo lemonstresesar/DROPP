@@ -62,6 +62,8 @@ interface ProfileScreenProps {
   onChangeLang: (lang: LanguageCode) => void;
   themePref: ThemePreference;
   onChangeTheme: (pref: ThemePreference) => void;
+  palette?: string;
+  onTogglePalette?: () => void;
   session: UserSession | null;
   paymentMode?: 'sandbox' | 'live';
   firebaseUid: string | null;

@@ -26,6 +26,9 @@ export function parseDroppRoute(pathname: string, search = ''): ParsedRoute {
   if (cleanPath === '/vendeur' || cleanPath === '/vendor') {
     return { route: 'vendor', shopId: null, postId: null };
   }
+  if (cleanPath === '/livreur' || cleanPath === '/courier') {
+    return { route: 'courier', shopId: null, postId: null };
+  }
   if (cleanPath.startsWith('/boutique/')) {
     const rawId = cleanPath.slice('/boutique/'.length);
     const shopId = rawId ? decodeURIComponent(rawId) : null;
@@ -54,6 +57,8 @@ export function buildDroppPath(input: {
       return '/admin';
     case 'vendor':
       return '/vendeur';
+    case 'courier':
+      return '/livreur';
     case 'shop':
       return input.shopId ? `/boutique/${encodeURIComponent(input.shopId)}` : '/profil';
     case 'feed':
@@ -65,7 +70,13 @@ export function buildDroppPath(input: {
 export function routeToNavTab(route: AppRoute): NavTab {
   if (route === 'market') return 'market';
   if (route === 'messages') return 'messages';
-  if (route === 'profile' || route === 'shop' || route === 'admin' || route === 'vendor') {
+  if (
+    route === 'profile' ||
+    route === 'shop' ||
+    route === 'admin' ||
+    route === 'vendor' ||
+    route === 'courier'
+  ) {
     return 'profile';
   }
   return 'feed';

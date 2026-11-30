@@ -99,7 +99,7 @@ export const ProductComparatorModal: React.FC<ProductComparatorModalProps> = ({
                           {bestTier && (
                             <div className="py-1.5 flex justify-between">
                               <dt className="text-[var(--dropp-muted)]">{bestTier.minQty}+ {t.sheets.pcsUnit}</dt>
-                              <dd className="font-semibold text-[#FF5A1F] tabular-nums">
+                              <dd className="font-semibold text-[var(--dropp-accent)] tabular-nums">
                                 {formatFcfa(bestTier.unitPriceFcfa)}
                               </dd>
                             </div>
@@ -124,7 +124,7 @@ export const ProductComparatorModal: React.FC<ProductComparatorModalProps> = ({
                           {post.promoPercent && (
                             <div className="py-1.5 flex justify-between">
                               <dt className="text-[var(--dropp-muted)]">{t.market.promoTag}</dt>
-                              <dd className="font-bold text-[#FF5A1F]">-{post.promoPercent}%</dd>
+                              <dd className="font-bold text-[var(--dropp-accent)]">-{post.promoPercent}%</dd>
                             </div>
                           )}
                           {post.isContainerArrival && (
@@ -141,7 +141,7 @@ export const ProductComparatorModal: React.FC<ProductComparatorModalProps> = ({
                           onClose();
                           onSelectPost(post);
                         }}
-                        className="w-full min-h-[44px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white font-bold transition-colors"
+                        className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-[var(--dropp-cta-text)] font-bold transition-colors"
                       >
                         {t.feed.orderNow}
                       </button>

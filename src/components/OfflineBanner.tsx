@@ -22,7 +22,7 @@ export const OfflineBanner: React.FC<OfflineBannerProps> = ({
       className={`fixed top-14 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md transition-opacity duration-200 ${
         !isOnline
           ? 'bg-[#F5A524] text-black border border-[#D98B10]'
-          : 'bg-[#FF5A1F] text-white border border-[#E54E19]'
+          : 'bg-[var(--dropp-cta-bg)] text-[var(--dropp-cta-text)] border border-[var(--dropp-cta-hover)]'
       }`}
     >
       {!isOnline ? (

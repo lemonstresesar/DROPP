@@ -17,6 +17,7 @@
     --dropp-cta-bg: #FF5A1F;
     --dropp-cta-hover: #E54E19;
     --dropp-cta-text: #FFFFFF;
+    --dropp-brand-p: #FF5A1F;
     --dropp-gradient: linear-gradient(135deg, #FF7847 0%, #FF5A1F 60%, #E03E00 100%);
   }
 
@@ -35,7 +36,44 @@
     --dropp-cta-bg: #FF5A1F;
     --dropp-cta-hover: #E54E19;
     --dropp-cta-text: #FFFFFF;
+    --dropp-brand-p: #FF5A1F;
     --dropp-gradient: linear-gradient(135deg, #FF7847 0%, #FF5A1F 60%, #E03E00 100%);
+  }
+
+  html[data-palette="pdf"]:not(.dark) {
+    --dropp-bg: #FFFFFF;
+    --dropp-surface: #F3F6F8;
+    --dropp-surface-alt: #E7EDF2;
+    --dropp-elevated: #FFFFFF;
+    --dropp-input: #FFFFFF;
+    --dropp-border: #DDE3EA;
+    --dropp-border-strong: #C5D0DC;
+    --dropp-text: #0D0D0D;
+    --dropp-muted: #5B6579;
+    --dropp-accent: #007A68;
+    --dropp-cta-bg: #04B55B;
+    --dropp-cta-hover: #039F50;
+    --dropp-cta-text: #040B1B;
+    --dropp-brand-p: #0EC16D;
+    --dropp-gradient: linear-gradient(135deg, #02DFBE 0%, #51AD31 65%, #6B9E37 100%);
+  }
+
+  html.dark[data-palette="pdf"] {
+    --dropp-bg: #040B1B;
+    --dropp-surface: #0C1830;
+    --dropp-surface-alt: #132242;
+    --dropp-elevated: #0C1830;
+    --dropp-input: #071024;
+    --dropp-border: #1C2E52;
+    --dropp-border-strong: #2B4270;
+    --dropp-text: #F3F3F3;
+    --dropp-muted: #9AA6BD;
+    --dropp-accent: #02DFBE;
+    --dropp-cta-bg: #04B55B;
+    --dropp-cta-hover: #039F50;
+    --dropp-cta-text: #040B1B;
+    --dropp-brand-p: #04B55B;
+    --dropp-gradient: linear-gradient(135deg, #02DFBE 0%, #51AD31 65%, #6B9E37 100%);
   }
 
   html,

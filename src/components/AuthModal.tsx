@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { RotateCcw, Shield, ShoppingBag, Store, UserCheck, X } from 'lucide-react';
+import { RotateCcw, Shield, ShoppingBag, Store, Truck, UserCheck, X } from 'lucide-react';
 import type { DroppDictionary } from '../i18n/translations';
 import type { LanguageCode } from '../types/dropp';
 import { getFirebaseServices } from '../lib/firebase';
@@ -46,6 +46,12 @@ const DEMO_ACCOUNT_HINTS: Record<string, { fr: string; en: string; roleTagFr: st
     roleTagEn: 'Super Admin',
     fr: 'Console de gestion : KYC, litiges, retraits, modération',
     en: 'Management console: KYC, disputes, withdrawals, moderation',
+  },
+  livreur: {
+    roleTagFr: 'Livreur',
+    roleTagEn: 'Courier',
+    fr: 'Courses disponibles, remise par code PIN, gains · 12 500 FCFA',
+    en: 'Available runs, buyer PIN handoff, payouts · 12,500 FCFA',
   },
 };
 
@@ -149,18 +155,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   ? Shield
                   : account.uid === 'client'
                     ? ShoppingBag
-                    : account.uid === 'vendeur3'
-                      ? UserCheck
-                      : Store;
+                    : account.uid === 'livreur'
+                      ? Truck
+                      : account.uid === 'vendeur3'
+                        ? UserCheck
+                        : Store;
               return (
                 <button
                   key={account.uid}
                   type="button"
                   data-testid={`demo-login-${account.uid}`}
                   onClick={() => handleDemoQuickLogin(account.uid)}
-                  className="w-full p-3 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[#FF5A1F] text-left transition-colors flex items-start gap-3"
+                  className="w-full p-3 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[var(--dropp-accent)] text-left transition-colors flex items-start gap-3"
                 >
-                  <span className="w-9 h-9 rounded-lg bg-[#FF5A1F]/12 text-[#FF5A1F] flex items-center justify-center shrink-0 mt-0.5">
+                  <span className="w-9 h-9 rounded-lg bg-[var(--dropp-accent-soft)] text-[var(--dropp-accent)] flex items-center justify-center shrink-0 mt-0.5">
                     <Icon className="w-4 h-4" aria-hidden="true" />
                   </span>
                   <div className="min-w-0 flex-1">
@@ -220,7 +228,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <button
               type="submit"
-              className="w-full min-h-[46px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white font-bold text-sm transition-colors"
+              className="w-full min-h-[46px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-[var(--dropp-cta-text)] font-bold text-sm transition-colors"
             >
               {t.auth.loginSubmit}
             </button>
@@ -252,7 +260,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         setConfirmDemoReset(false);
                         onClose();
                       }}
-                      className="flex-1 min-h-[36px] rounded-lg bg-[#FF5A1F] text-white font-bold"
+                      className="flex-1 min-h-[36px] rounded-lg bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-[var(--dropp-cta-text)] font-bold"
                     >
                       {lang === 'en' ? 'Confirm' : 'Confirmer'}
                     </button>
@@ -516,7 +524,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <button
                   type="button"
                   onClick={handleForgotPassword}
-                  className="text-xs font-semibold text-[#FF5A1F] hover:underline"
+                  className="text-xs font-semibold text-[var(--dropp-accent)] hover:underline"
                 >
                   {t.auth.forgotPasswordBtn}
                 </button>
@@ -537,7 +545,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <button
             type="submit"
             disabled={loading}
-            className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white font-bold text-sm transition-colors disabled:opacity-50"
+            className="w-full min-h-[48px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-[var(--dropp-cta-text)] font-bold text-sm transition-colors disabled:opacity-50"
           >
             {mode === 'login' ? t.auth.loginSubmit : t.auth.signupSubmit}
           </button>

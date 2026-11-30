@@ -8,6 +8,10 @@ export function isAdminUser(session: UserSession | null): boolean {
   return Boolean(session && session.role === 'admin');
 }
 
+export function isCourierUser(session: UserSession | null): boolean {
+  return Boolean(session && session.role === 'courier');
+}
+
 export function isApprovedVendorUser(session: UserSession | null): boolean {
   return Boolean(
     session &&
@@ -28,7 +32,7 @@ export function canViewFeedAndMarket(_session: UserSession | null): boolean {
 export function canLikeAndComment(session: UserSession | null): boolean {
   if (!session) return false;
   if (isSuspendedVendor(session)) return false;
-  if (isAdminUser(session)) return false; // Admin moderates rather than acting as buyer/liker
+  if (isAdminUser(session) || isCourierUser(session)) return false;
   return true;
 }
 
@@ -38,7 +42,7 @@ export function canModerate(session: UserSession | null): boolean {
 
 export function canBuy(session: UserSession | null): boolean {
   if (!session) return false;
-  if (isAdminUser(session)) return false;
+  if (isAdminUser(session) || isCourierUser(session)) return false;
   if (isSuspendedVendor(session)) return false;
   return true;
 }
@@ -70,7 +74,7 @@ export function canCreateRfq(session: UserSession | null): boolean {
 
 export function canRequestVendorKyc(session: UserSession | null): boolean {
   if (!session) return false;
-  if (isAdminUser(session)) return false;
+  if (isAdminUser(session) || isCourierUser(session)) return false;
   if (isSuspendedVendor(session)) return false;
   if (session.vendorStatus === 'pending' || session.vendorStatus === 'approved') return false;
   return session.role === 'client' && (session.vendorStatus === 'none' || session.vendorStatus === 'rejected');
@@ -78,6 +82,14 @@ export function canRequestVendorKyc(session: UserSession | null): boolean {
 
 export function canAccessAdmin(session: UserSession | null): boolean {
   return isAdminUser(session);
+}
+
+export function canAccessCourier(session: UserSession | null): boolean {
+  return isCourierUser(session) && !session?.disabled;
+}
+
+export function canDeliverOrders(session: UserSession | null): boolean {
+  return canAccessCourier(session);
 }
 
 export function canUseWalletAndReferral(session: UserSession | null): boolean {
@@ -88,6 +100,6 @@ export function canUseWalletAndReferral(session: UserSession | null): boolean {
 
 export function canSendMessage(session: UserSession | null): boolean {
   if (!session) return false;
-  if (isSuspendedVendor(session)) return false;
+  if (isSuspendedVendor(session) || isCourierUser(session)) return false;
   return true;
 }
