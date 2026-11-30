@@ -977,7 +977,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                   </div>
                   {isUploadingMedia && uploadPct !== null && (
                     <div className="w-full h-2 rounded-full bg-[var(--dropp-surface)] overflow-hidden">
-                      <div className="h-full bg-[#FF5A1F] transition-all" style={{ width: `${uploadPct}%` }} />
+                      <div className="h-full bg-[var(--dropp-cta-bg)] transition-all" style={{ width: `${uploadPct}%` }} />
                     </div>
                   )}
                   <p className="text-[11px] text-[var(--dropp-muted)]">
@@ -1222,7 +1222,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                         type="checkbox"
                         checked={hasSample}
                         onChange={(e) => setHasSample(e.target.checked)}
-                        className="w-4 h-4 accent-[#FF5A1F]"
+                        className="w-4 h-4 accent-[var(--dropp-accent)]"
                       />
                       <span>Échantillon disponible</span>
                     </label>
@@ -1231,7 +1231,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                         type="checkbox"
                         checked={isContainerArrival}
                         onChange={(e) => setIsContainerArrival(e.target.checked)}
-                        className="w-4 h-4 accent-[#FF5A1F]"
+                        className="w-4 h-4 accent-[var(--dropp-accent)]"
                       />
                       <span>Arrivage conteneur portuaire</span>
                     </label>
@@ -1284,7 +1284,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                   <button
                     type="submit"
                     disabled={isUploadingMedia}
-                    className="flex-1 min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2"
+                    className="flex-1 min-h-[48px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2"
                   >
                     {publishedFeedback ? (
                       <>
@@ -1328,7 +1328,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                     onClick={() => setPubSubTab(sub.id)}
                     className={`min-h-[34px] px-3 rounded-xl border text-xs font-semibold whitespace-nowrap ${
                       pubSubTab === sub.id
-                        ? 'border-[#FF5A1F] bg-[#FF5A1F]/15 text-[var(--dropp-text)]'
+                        ? 'border-[var(--dropp-accent)] bg-[var(--dropp-cta-bg)]/15 text-[var(--dropp-text)]'
                         : 'border-[var(--dropp-border)] bg-[var(--dropp-surface)] text-[var(--dropp-muted)]'
                     }`}
                   >
@@ -1357,7 +1357,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                           <button
                             type="button"
                             onClick={() => handleResumeDraft(draft)}
-                            className="min-h-[32px] px-2.5 rounded-lg bg-[#FF5A1F] text-white font-semibold"
+                            className="min-h-[32px] px-2.5 rounded-lg bg-[var(--dropp-cta-bg)] text-white font-semibold"
                           >
                             {t.vendor.resumeDraftBtn}
                           </button>
@@ -1436,7 +1436,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                                             : t.vendor.subTabPublished}
                                 </span>
                                 {isPinned && (
-                                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-[#FF5A1F] text-[10px] font-bold text-white">
+                                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-[var(--dropp-cta-bg)] text-[10px] font-bold text-white">
                                     Épinglé
                                   </span>
                                 )}
@@ -1537,7 +1537,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                                             const ok = await onUpdatePostDetails(post.postId, txt);
                                             if (ok) setEditingDescId(null);
                                           }}
-                                          className="flex-1 min-h-[30px] rounded-lg bg-[#FF5A1F] text-white text-[11px] font-bold"
+                                          className="flex-1 min-h-[30px] rounded-lg bg-[var(--dropp-cta-bg)] text-white text-[11px] font-bold"
                                         >
                                           {t.actions.save}
                                         </button>
@@ -1794,7 +1794,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                             <button
                               type="button"
                               onClick={() => onUpdateOrderStatus(order.orderId, 'confirmed')}
-                              className="min-h-[38px] px-3.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+                              className="min-h-[38px] px-3.5 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold"
                             >
                               {t.vendor.acceptOrderBtn}
                             </button>
@@ -1818,7 +1818,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                                 courierPhone: draft.courierPhone.trim() || undefined,
                               })
                             }
-                            className="min-h-[38px] px-3.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                            className="min-h-[38px] px-3.5 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold inline-flex items-center gap-1.5"
                           >
                             <Package className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>{t.vendor.shipOrderBtn}</span>
@@ -1828,7 +1828,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                           <button
                             type="button"
                             onClick={() => onUpdateOrderStatus(order.orderId, 'delivered')}
-                            className="min-h-[38px] px-3.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+                            className="min-h-[38px] px-3.5 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold"
                           >
                             {t.vendor.markDeliveredBtn}
                           </button>
@@ -1915,7 +1915,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
             <button
               type="submit"
               disabled={!isApprovedVendor || storyUploading}
-              className="w-full min-h-[44px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-40"
+              className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-40"
             >
               <Sparkles className="w-4 h-4" aria-hidden="true" />
               <span>{storyDone ? t.actions.save : t.vendor.storyPublishBtn}</span>
@@ -1992,7 +1992,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                 </div>
                 <button
                   type="submit"
-                  className="min-h-[42px] px-5 rounded-xl bg-[#FF5A1F] text-white text-xs font-bold"
+                  className="min-h-[42px] px-5 rounded-xl bg-[var(--dropp-cta-bg)] text-white text-xs font-bold"
                 >
                   {promoSaved ? t.actions.save : 'Lancer la promotion'}
                 </button>
@@ -2097,7 +2097,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                     type="checkbox"
                     checked={waybillPinRequired}
                     onChange={(e) => setWaybillPinRequired(e.target.checked)}
-                    className="w-4 h-4 accent-[#FF5A1F]"
+                    className="w-4 h-4 accent-[var(--dropp-accent)]"
                   />
                   <span>Exiger signature / PIN sur bordereau d’expédition</span>
                 </label>
@@ -2179,7 +2179,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                     });
                     setSettingsFeedback(ok ? 'Paramètres boutique enregistrés.' : 'Échec de mise à jour.');
                   }}
-                  className="min-h-[42px] px-5 rounded-xl bg-[#FF5A1F] text-white text-xs font-bold"
+                  className="min-h-[42px] px-5 rounded-xl bg-[var(--dropp-cta-bg)] text-white text-xs font-bold"
                 >
                   {t.actions.save}
                 </button>
@@ -2224,7 +2224,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                       onClick={() => setPremiumPlan(p.id)}
                       className={`p-3 rounded-xl border text-left text-xs ${
                         premiumPlan === p.id
-                          ? 'border-[#FF5A1F] bg-[#FF5A1F]/10 text-[var(--dropp-text)]'
+                          ? 'border-[var(--dropp-accent)] bg-[var(--dropp-cta-bg)]/10 text-[var(--dropp-text)]'
                           : 'border-[var(--dropp-border)] bg-[var(--dropp-bg)] text-[var(--dropp-muted)]'
                       }`}
                     >
@@ -2250,7 +2250,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                       const ok = await onActivatePremium(premiumPlan, premiumMethod);
                       setPremiumMsg(ok ? 'Formule DROPP Premium activée !' : 'Activation refusée.');
                     }}
-                    className="min-h-[42px] px-5 rounded-xl bg-[#FF5A1F] text-white text-xs font-bold"
+                    className="min-h-[42px] px-5 rounded-xl bg-[var(--dropp-cta-bg)] text-white text-xs font-bold"
                   >
                     Activer Premium
                   </button>
@@ -2344,7 +2344,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                     });
                     setCertMsg(ok ? 'Dossier de certification transmis à l’équipe DROPP.' : 'Échec d’envoi.');
                   }}
-                  className="min-h-[40px] px-4 rounded-xl bg-[#FF5A1F] disabled:opacity-50 text-white text-xs font-bold"
+                  className="min-h-[40px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] disabled:opacity-50 text-white text-xs font-bold"
                 >
                   Soumettre dossier de certification
                 </button>
@@ -2365,7 +2365,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
             </div>
 
             {session?.vendorStatus === 'approved' && (
-              <div className="p-3 rounded-xl bg-[#FF5A1F]/15 border border-[#FF5A1F]/40 text-xs text-[#FF5A1F] font-medium">
+              <div className="p-3 rounded-xl bg-[var(--dropp-cta-bg)]/15 border border-[var(--dropp-accent)]/40 text-xs text-[var(--dropp-accent)] font-medium">
                 {t.vendor.kycStatusApproved}
               </div>
             )}
@@ -2523,7 +2523,7 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
               <button
                 type="submit"
                 disabled={kycUploadingField !== null}
-                className="w-full min-h-[44px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] disabled:opacity-50 text-white text-sm font-bold"
+                className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] disabled:opacity-50 text-white text-sm font-bold"
               >
                 {t.vendor.kycSubmitBtn}
               </button>

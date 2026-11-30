@@ -268,7 +268,7 @@ export const DEMO_POSTS: FeedPost[] = [
       { minQty: 25, maxQty: null, unitPriceFcfa: 96000 },
     ],
     variants: [
-      { id: 'v1', label: 'Kit 245W + Panneau 100W', colorHex: '#FF5A1F', stock: 28, priceDeltaFcfa: 0 },
+      { id: 'v1', label: 'Kit 245W + Panneau 100W', colorHex: 'var(--dropp-accent)', stock: 28, priceDeltaFcfa: 0 },
       { id: 'v2', label: 'Station 245W seule', colorHex: '#27272A', stock: 16, priceDeltaFcfa: -28000 },
     ],
     specs: [
@@ -311,10 +311,10 @@ export const DEMO_POSTS: FeedPost[] = [
       { minQty: 50, maxQty: null, unitPriceFcfa: 10800 },
     ],
     variants: [
-      { id: 'v1', label: 'Noir / Orange · 41', colorHex: '#FF5A1F', stock: 50, priceDeltaFcfa: 0 },
-      { id: 'v2', label: 'Noir / Orange · 42', colorHex: '#FF5A1F', stock: 42, priceDeltaFcfa: 0 },
-      { id: 'v3', label: 'Noir / Orange · 43', colorHex: '#FF5A1F', stock: 19, priceDeltaFcfa: 0 },
-      { id: 'v4', label: 'Noir / Orange · 44', colorHex: '#FF5A1F', stock: 0, priceDeltaFcfa: 0 },
+      { id: 'v1', label: 'Noir / Orange · 41', colorHex: 'var(--dropp-accent)', stock: 50, priceDeltaFcfa: 0 },
+      { id: 'v2', label: 'Noir / Orange · 42', colorHex: 'var(--dropp-accent)', stock: 42, priceDeltaFcfa: 0 },
+      { id: 'v3', label: 'Noir / Orange · 43', colorHex: 'var(--dropp-accent)', stock: 19, priceDeltaFcfa: 0 },
+      { id: 'v4', label: 'Noir / Orange · 44', colorHex: 'var(--dropp-accent)', stock: 0, priceDeltaFcfa: 0 },
     ],
     specs: [
       { label: 'Matière', value: 'Mesh technique & daim synthétique' },
@@ -477,7 +477,7 @@ export const DEMO_POSTS: FeedPost[] = [
     ],
     variants: [
       { id: 'v1', label: 'Noir Onyx 45mm', colorHex: '#09090B', stock: 74, priceDeltaFcfa: 0 },
-      { id: 'v2', label: 'Orange Sport 45mm', colorHex: '#FF5A1F', stock: 31, priceDeltaFcfa: 500 },
+      { id: 'v2', label: 'Orange Sport 45mm', colorHex: 'var(--dropp-accent)', stock: 31, priceDeltaFcfa: 500 },
     ],
     specs: [{ label: 'Étanchéité', value: 'IP68 · Autonomie 7 jours' }],
     likesCount: 0,

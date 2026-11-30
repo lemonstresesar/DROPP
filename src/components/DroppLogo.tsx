@@ -78,7 +78,7 @@ export const DroppLogo: React.FC<DroppLogoProps> = ({ compact = false, palette }
           <defs>
             <linearGradient id={gradId} x1="120" y1="120" x2="404" y2="416" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stopColor="#FF7847" />
-              <stop offset="58%" stopColor="#FF5A1F" />
+              <stop offset="58%" stopColor="var(--dropp-accent)" />
               <stop offset="100%" stopColor="#E03E00" />
             </linearGradient>
           </defs>

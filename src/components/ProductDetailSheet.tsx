@@ -376,7 +376,7 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                     {formatFcfa(unitPrice)}
                   </span>
                   {activePromoPct > 0 && (
-                    <span className="px-2 py-0.5 rounded bg-[#FF5A1F]/15 text-[#FF5A1F] text-xs font-bold">
+                    <span className="px-2 py-0.5 rounded bg-[var(--dropp-cta-bg)]/15 text-[var(--dropp-accent)] text-xs font-bold">
                       -{activePromoPct}%{promoCountdown ? ` · ${promoCountdown}` : ''}
                     </span>
                   )}
@@ -541,7 +541,7 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                     type="checkbox"
                     checked={isSample}
                     onChange={(e) => setIsSample(e.target.checked)}
-                    className="w-4 h-4 accent-[#FF5A1F]"
+                    className="w-4 h-4 accent-[var(--dropp-accent)]"
                   />
                   <span>{t.sheets.sampleOption}</span>
                 </label>
@@ -565,7 +565,7 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                     >
                       {addedFeedback ? (
                         <>
-                          <Check className="w-4 h-4 text-[#FF5A1F]" aria-hidden="true" />
+                          <Check className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
                           <span>{t.sheets.addedToCart}</span>
                         </>
                       ) : (
@@ -579,12 +579,12 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                       type="button"
                       onClick={handleBuy}
                       disabled={!orderable || !moqSatisfied}
-                      className="min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-40"
+                      className="min-h-[48px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-40"
                     >
                       <span>{t.product.buyNowBtn}</span>
                     </button>
                   </div>
-                  <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#FF5A1F] font-medium">
+                  <div className="flex items-center justify-center gap-1.5 text-[11px] text-[var(--dropp-accent)] font-medium">
                     <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{t.product.escrowBadge}</span>
                   </div>
@@ -702,7 +702,7 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                         type="checkbox"
                         checked={reviewAnonymous}
                         onChange={(e) => setReviewAnonymous(e.target.checked)}
-                        className="w-3.5 h-3.5 accent-[#FF5A1F]"
+                        className="w-3.5 h-3.5 accent-[var(--dropp-accent)]"
                       />
                       <span>Publier en anonyme (Commerçant vérifié)</span>
                     </label>

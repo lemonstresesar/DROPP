@@ -255,10 +255,10 @@ export const CommentsSheet: React.FC<CommentsSheetProps> = ({
               type="button"
               onClick={() => onToggleCommentLike(post.postId, c.commentId)}
               className={`inline-flex items-center gap-1 hover:text-[var(--dropp-text)] ${
-                isLiked ? 'text-[#FF5A1F] font-semibold' : ''
+                isLiked ? 'text-[var(--dropp-accent)] font-semibold' : ''
               }`}
             >
-              <Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-[#FF5A1F]' : ''}`} aria-hidden="true" />
+              <Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-[var(--dropp-accent)]' : ''}`} aria-hidden="true" />
               <span className="tabular-nums">{c.likesCount || 0}</span>
             </button>
           )}
@@ -325,7 +325,7 @@ export const CommentsSheet: React.FC<CommentsSheetProps> = ({
             type="button"
             onClick={() => setReplyTo(null)}
             aria-label={t.actions.cancel}
-            className="text-[var(--dropp-text)] hover:text-[#FF5A1F]"
+            className="text-[var(--dropp-text)] hover:text-[var(--dropp-accent)]"
           >
             <X className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
@@ -353,7 +353,7 @@ export const CommentsSheet: React.FC<CommentsSheetProps> = ({
           type="submit"
           disabled={isAuthenticated && !canComment}
           aria-label={t.sheets.sendComment}
-          className="min-w-[44px] min-h-[44px] px-4 rounded-xl bg-[#FF5A1F] text-white font-bold text-sm flex items-center justify-center hover:bg-[#E54E19] transition-colors shrink-0 disabled:opacity-40"
+          className="min-w-[44px] min-h-[44px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] text-white font-bold text-sm flex items-center justify-center hover:bg-[var(--dropp-cta-hover)] transition-colors shrink-0 disabled:opacity-40"
         >
           <Send className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -493,7 +493,7 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
                 <span className="text-xs font-normal text-[var(--dropp-muted)]">/ {t.sheets.pcsUnit}</span>
               </span>
               {activePromoPct > 0 && (
-                <span className="px-2 py-0.5 rounded bg-[#FF5A1F]/15 text-[#FF5A1F] text-[11px] font-bold">
+                <span className="px-2 py-0.5 rounded bg-[var(--dropp-cta-bg)]/15 text-[var(--dropp-accent)] text-[11px] font-bold">
                   -{activePromoPct}%{promoCountdown ? ` · ${promoCountdown}` : ''}
                 </span>
               )}
@@ -643,7 +643,7 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
               type="checkbox"
               checked={isSample}
               onChange={(e) => setIsSample(e.target.checked)}
-              className="w-4 h-4 accent-[#FF5A1F]"
+              className="w-4 h-4 accent-[var(--dropp-accent)]"
             />
             <span>{t.sheets.sampleOption}</span>
           </label>
@@ -673,7 +673,7 @@ export const QuickOrderSheet: React.FC<QuickOrderSheetProps> = ({
             type="button"
             onClick={handleAdd}
             disabled={!canOrder || !orderable || !moqSatisfied}
-            className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-40"
+            className="w-full min-h-[48px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-40"
           >
             {addedFeedback ? (
               <>
@@ -759,7 +759,7 @@ export const ShareSheet: React.FC<ShareSheetProps> = ({ t, post, onRecordShare, 
         <button
           type="button"
           onClick={copyLink}
-          className="w-full min-h-[44px] rounded-xl bg-[#FF5A1F] text-white font-bold text-sm flex items-center justify-center gap-2 hover:bg-[#E54E19] transition-colors"
+          className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-cta-bg)] text-white font-bold text-sm flex items-center justify-center gap-2 hover:bg-[var(--dropp-cta-hover)] transition-colors"
         >
           {copied ? <Check className="w-4 h-4" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
           <span>{copied ? t.actions.linkCopied : t.actions.copyLink}</span>
@@ -826,7 +826,7 @@ export const StoryPreviewSheet: React.FC<StoryPreviewSheetProps> = ({
           />
           <div className="min-w-0 flex-1">
             <div className="text-xs font-bold text-[var(--dropp-text)] line-clamp-1">{linkedPost.title}</div>
-            <div className="text-xs font-bold text-[#FF5A1F] tabular-nums">{formatFcfa(linkedPost.priceFcfa)}</div>
+            <div className="text-xs font-bold text-[var(--dropp-accent)] tabular-nums">{formatFcfa(linkedPost.priceFcfa)}</div>
           </div>
           <span className="text-xs font-semibold text-[var(--dropp-accent)] shrink-0">
             {t.market.viewProduct} →
@@ -840,7 +840,7 @@ export const StoryPreviewSheet: React.FC<StoryPreviewSheetProps> = ({
             onClose();
             onReplyToShop(shop);
           }}
-          className="w-full min-h-[44px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold transition-colors"
+          className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-sm font-bold transition-colors"
         >
           {t.sheets.storyReplyBtn}
         </button>
@@ -893,7 +893,7 @@ export const CreateActionSheet: React.FC<CreateActionSheetProps> = ({
               onClose();
               onRequireAuth();
             }}
-            className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] text-white text-sm font-bold hover:bg-[#E54E19] transition-colors"
+            className="w-full min-h-[48px] rounded-xl bg-[var(--dropp-cta-bg)] text-white text-sm font-bold hover:bg-[var(--dropp-cta-hover)] transition-colors"
           >
             {t.profile.loginCta}
           </button>
@@ -905,7 +905,7 @@ export const CreateActionSheet: React.FC<CreateActionSheetProps> = ({
                 onClose();
                 onOpenVendorStudio('publish');
               }}
-              className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold transition-colors"
+              className="w-full min-h-[48px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-sm font-bold transition-colors"
             >
               {t.sheets.openVendorStudio}
             </button>
@@ -930,7 +930,7 @@ export const CreateActionSheet: React.FC<CreateActionSheetProps> = ({
                 onClose();
                 onOpenVendorStudio('kyc');
               }}
-              className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold transition-colors"
+              className="w-full min-h-[48px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-sm font-bold transition-colors"
             >
               {t.sheets.openKycModal}
             </button>
@@ -956,7 +956,7 @@ export const CreateActionSheet: React.FC<CreateActionSheetProps> = ({
                   onClose();
                   onOpenRfq();
                 }}
-                className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold transition-colors"
+                className="w-full min-h-[48px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-sm font-bold transition-colors"
               >
                 {t.sheets.openRfqModal}
               </button>

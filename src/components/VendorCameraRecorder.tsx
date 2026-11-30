@@ -267,7 +267,7 @@ export const VendorCameraRecorder: React.FC<VendorCameraRecorderProps> = ({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="min-h-[40px] px-4 rounded-xl bg-[#FF5A1F]/15 border border-[#FF5A1F]/40 hover:bg-[#FF5A1F]/25 text-xs font-bold text-[#FF5A1F] inline-flex items-center gap-2"
+        className="min-h-[40px] px-4 rounded-xl bg-[var(--dropp-cta-bg)]/15 border border-[var(--dropp-accent)]/40 hover:bg-[var(--dropp-cta-bg)]/25 text-xs font-bold text-[var(--dropp-accent)] inline-flex items-center gap-2"
       >
         <Video className="w-3.5 h-3.5" aria-hidden="true" />
         <span>{t.vendor.recordVideoBtn}</span>
@@ -361,7 +361,7 @@ export const VendorCameraRecorder: React.FC<VendorCameraRecorderProps> = ({
                   type="button"
                   onClick={startRecording}
                   aria-label="Démarrer l’enregistrement vidéo"
-                  className="w-14 h-14 rounded-full bg-[#FF5A1F] border-4 border-white text-white flex items-center justify-center shadow-lg"
+                  className="w-14 h-14 rounded-full bg-[var(--dropp-cta-bg)] border-4 border-white text-white flex items-center justify-center shadow-lg"
                 >
                   <Video className="w-5 h-5" aria-hidden="true" />
                 </button>
@@ -412,7 +412,7 @@ export const VendorCameraRecorder: React.FC<VendorCameraRecorderProps> = ({
           {uploading && uploadPct !== null && (
             <div className="w-full h-2 rounded-full bg-[var(--dropp-bg)] overflow-hidden">
               <div
-                className="h-full bg-[#FF5A1F] transition-all"
+                className="h-full bg-[var(--dropp-cta-bg)] transition-all"
                 style={{ width: `${uploadPct}%` }}
               />
             </div>
@@ -435,7 +435,7 @@ export const VendorCameraRecorder: React.FC<VendorCameraRecorderProps> = ({
               type="button"
               disabled={uploading}
               onClick={handleUploadRecorded}
-              className="min-h-[40px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              className="min-h-[40px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
             >
               <Check className="w-3.5 h-3.5" aria-hidden="true" />
               <span>

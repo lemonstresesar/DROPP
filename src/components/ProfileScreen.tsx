@@ -349,7 +349,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   </span>
                 )}
                 {activeShop.isPremium && (
-                  <span className="px-2 py-0.5 rounded-md bg-[#FF5A1F]/15 text-[#FF5A1F] border border-[#FF5A1F]/40 text-[10px] font-bold uppercase">
+                  <span className="px-2 py-0.5 rounded-md bg-[var(--dropp-cta-bg)]/15 text-[var(--dropp-accent)] border border-[var(--dropp-accent)]/40 text-[10px] font-bold uppercase">
                     Premium
                   </span>
                 )}
@@ -386,7 +386,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               <button
                 type="button"
                 onClick={() => onMessageShop(activeShop)}
-                className="w-full sm:w-auto min-h-[44px] px-6 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-md shadow-[#FF5A1F]/25"
+                className="w-full sm:w-auto min-h-[44px] px-6 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-md shadow-[var(--dropp-accent)]/25"
               >
                 <MessageSquare className="w-4 h-4" aria-hidden="true" />
                 <span>{t.product.negotiateBtn}</span>
@@ -426,7 +426,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   htmlFor="profile-avatar-upload"
                   title="Changer la photo de profil"
                   aria-label="Changer la photo de profil"
-                  className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#FF5A1F] hover:bg-[#E54E19] text-white flex items-center justify-center shadow-lg cursor-pointer border-2 border-[var(--dropp-surface)]"
+                  className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white flex items-center justify-center shadow-lg cursor-pointer border-2 border-[var(--dropp-surface)]"
                 >
                   <Camera className={`w-3.5 h-3.5 ${avatarUploading ? 'animate-pulse' : ''}`} aria-hidden="true" />
                   <input
@@ -524,7 +524,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenVendorStudio('publish')}
-                    className="min-h-[44px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold inline-flex items-center gap-2 transition-colors shadow-md shadow-[#FF5A1F]/20"
+                    className="min-h-[44px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold inline-flex items-center gap-2 transition-colors shadow-md shadow-[var(--dropp-accent)]/20"
                   >
                     <Store className="w-4 h-4" aria-hidden="true" />
                     <span>{t.profile.openVendorStudioBtn}</span>
@@ -596,7 +596,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                       {session.referralCode}
                     </div>
                   </div>
-                  <span className="text-[11px] font-semibold text-[#FF5A1F] bg-[#FF5A1F]/10 px-2.5 py-1 rounded-lg shrink-0">
+                  <span className="text-[11px] font-semibold text-[var(--dropp-accent)] bg-[var(--dropp-cta-bg)]/10 px-2.5 py-1 rounded-lg shrink-0">
                     +{formatFcfa(REFERRAL_BONUS_FCFA)}
                   </span>
                 </div>
@@ -615,7 +615,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 type="button"
                 disabled={profileLoading}
                 onClick={onRetryProfile}
-                className="min-h-[44px] px-5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white font-bold text-xs inline-flex items-center gap-2 disabled:opacity-50"
+                className="min-h-[44px] px-5 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white font-bold text-xs inline-flex items-center gap-2 disabled:opacity-50"
               >
                 <RefreshCw className={`w-4 h-4 ${profileLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
                 <span>{t.errors.retry}</span>
@@ -637,7 +637,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             <button
               type="button"
               onClick={onOpenAuth}
-              className="min-h-[48px] px-8 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white font-bold text-sm transition-colors shadow-lg shadow-[#FF5A1F]/25"
+              className="min-h-[48px] px-8 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white font-bold text-sm transition-colors shadow-lg shadow-[var(--dropp-accent)]/25"
             >
               {t.profile.loginCta}
             </button>
@@ -711,7 +711,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                           {t.vendor.deletedTombstone}
                         </span>
                       ) : (
-                        <span className="absolute bottom-2 left-2 text-[11px] font-bold text-[#FF5A1F] drop-shadow tabular-nums">
+                        <span className="absolute bottom-2 left-2 text-[11px] font-bold text-[var(--dropp-accent)] drop-shadow tabular-nums">
                           {formatFcfa(post.priceFcfa)}
                         </span>
                       )}
@@ -935,7 +935,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               aria-label={t.network.dataSaverLabel}
               onClick={onToggleDataSaver}
               className={`min-w-[52px] h-7 rounded-full p-1 transition-colors ${
-                manualDataSaver ? 'bg-[#FF5A1F]' : 'bg-[var(--dropp-border-strong)]'
+                manualDataSaver ? 'bg-[var(--dropp-cta-bg)]' : 'bg-[var(--dropp-border-strong)]'
               }`}
             >
               <span

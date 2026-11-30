@@ -380,7 +380,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
                 type="button"
                 onClick={onOpenCart}
                 aria-label={t.actions.cart}
-                className="relative min-h-[42px] px-3.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                className="relative min-h-[42px] px-3.5 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
               >
                 <ShoppingBag className="w-4 h-4" aria-hidden="true" />
                 <span>{t.actions.cart}</span>
@@ -523,7 +523,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
             <button
               type="button"
               onClick={onOpenComparator}
-              className="min-h-[40px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold inline-flex items-center gap-1.5"
+              className="min-h-[40px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold inline-flex items-center gap-1.5"
             >
               <Scale className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{t.market.compareOpen}</span>
@@ -534,7 +534,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
         {/* Product Grid */}
         {catalogLoading && posts.length === 0 ? (
           <div className="py-16 text-center space-y-3">
-            <div className="w-8 h-8 rounded-full border-2 border-[#FF5A1F] border-t-transparent animate-spin mx-auto" />
+            <div className="w-8 h-8 rounded-full border-2 border-[var(--dropp-accent)] border-t-transparent animate-spin mx-auto" />
           </div>
         ) : catalogError && posts.length === 0 ? (
           <div className="py-16 text-center space-y-3">
@@ -544,7 +544,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
               <button
                 type="button"
                 onClick={onRetryCatalog}
-                className="min-h-[40px] px-4 rounded-xl bg-[#FF5A1F] text-white text-xs font-bold"
+                className="min-h-[40px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] text-white text-xs font-bold"
               >
                 {t.errors.retry}
               </button>
@@ -610,7 +610,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
 
                     <div className="absolute top-2 left-2 flex flex-col gap-1 items-start">
                       {(activePromoPct > 0 || hasActiveShopPromo) && (
-                        <span className="px-2 py-0.5 rounded-md bg-black/85 border border-[#FF5A1F]/50 text-[#FF5A1F] text-[11px] font-bold">
+                        <span className="px-2 py-0.5 rounded-md bg-black/85 border border-[var(--dropp-accent)]/50 text-[var(--dropp-accent)] text-[11px] font-bold">
                           {activePromoPct > 0 ? `-${activePromoPct}%` : t.market.promoTag}
                           {promoCountdown ? ` · ${promoCountdown}` : ''}
                         </span>
@@ -638,7 +638,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
                       aria-pressed={inCompare}
                       className={`absolute bottom-2 right-2 px-2.5 py-1 rounded-lg text-[11px] font-semibold backdrop-blur-sm ${
                         inCompare
-                          ? 'bg-[#FF5A1F] text-white font-bold'
+                          ? 'bg-[var(--dropp-cta-bg)] text-white font-bold'
                           : 'bg-black/75 text-white hover:bg-black'
                       }`}
                     >
@@ -685,7 +685,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenProductDetail(post)}
-                        className="mt-2 w-full min-h-[40px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold transition-colors"
+                        className="mt-2 w-full min-h-[40px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold transition-colors"
                       >
                         {t.market.viewProduct}
                       </button>
@@ -754,7 +754,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
                         onClick={() => setCategory(cat)}
                         className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
                           active
-                            ? 'bg-[#FF5A1F] text-white'
+                            ? 'bg-[var(--dropp-cta-bg)] text-white'
                             : 'bg-[var(--dropp-surface)] text-[var(--dropp-text)] border border-[var(--dropp-border)]'
                         }`}
                       >
@@ -854,7 +854,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
                     type="checkbox"
                     checked={certifiedOnly}
                     onChange={(e) => setCertifiedOnly(e.target.checked)}
-                    className="w-4 h-4 accent-[#FF5A1F]"
+                    className="w-4 h-4 accent-[var(--dropp-accent)]"
                   />
                   <span>{t.market.certifiedOnly}</span>
                 </label>
@@ -863,7 +863,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
                     type="checkbox"
                     checked={containerArrivalOnly}
                     onChange={(e) => setContainerArrivalOnly(e.target.checked)}
-                    className="w-4 h-4 accent-[#FF5A1F]"
+                    className="w-4 h-4 accent-[var(--dropp-accent)]"
                   />
                   <span>{t.market.containerFilterBtn}</span>
                 </label>
@@ -872,7 +872,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
                     type="checkbox"
                     checked={sampleOnly}
                     onChange={(e) => setSampleOnly(e.target.checked)}
-                    className="w-4 h-4 accent-[#FF5A1F]"
+                    className="w-4 h-4 accent-[var(--dropp-accent)]"
                   />
                   <span>{t.market.sampleFilterBtn}</span>
                 </label>
@@ -890,7 +890,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setFiltersDrawerOpen(false)}
-                className="flex-1 min-h-[44px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+                className="flex-1 min-h-[44px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold"
               >
                 {t.market.applyFiltersBtn} ({filtered.length})
               </button>
@@ -944,7 +944,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
               type="button"
               disabled={visualSearchLoading}
               onClick={() => visualInputRef.current?.click()}
-              className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-60"
+              className="w-full min-h-[48px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-60"
             >
               {visualSearchLoading ? (
                 <>

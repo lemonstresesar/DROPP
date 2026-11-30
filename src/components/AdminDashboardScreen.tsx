@@ -436,7 +436,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   onClick={() => setTab(id)}
                   className={`w-full min-h-[42px] px-3 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold transition-colors ${
                     active
-                      ? 'bg-[#FF5A1F] text-white'
+                      ? 'bg-[var(--dropp-cta-bg)] text-white'
                       : 'text-[var(--dropp-muted)] hover:bg-[var(--dropp-surface-alt)] hover:text-[var(--dropp-text)]'
                   }`}
                 >
@@ -565,7 +565,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   onClick={() => setTab(id)}
                   className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border ${
                     active
-                      ? 'bg-[#FF5A1F] border-[#FF5A1F] text-white'
+                      ? 'bg-[var(--dropp-cta-bg)] border-[var(--dropp-accent)] text-white'
                       : 'bg-[var(--dropp-bg)] border-[var(--dropp-border)] text-[var(--dropp-muted)]'
                   }`}
                 >
@@ -582,7 +582,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-4 lg:p-6 pb-24 lg:pb-10 space-y-5 max-w-5xl w-full mx-auto">
           {settingsSaved && (
-            <div className="p-3 rounded-xl bg-[#FF5A1F]/15 border border-[#FF5A1F]/50 text-xs font-semibold text-[#FF5A1F] flex items-center gap-2">
+            <div className="p-3 rounded-xl bg-[var(--dropp-cta-bg)]/15 border border-[var(--dropp-accent)]/50 text-xs font-semibold text-[var(--dropp-accent)] flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>{t.actions.save}</span>
             </div>
@@ -663,7 +663,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowInviteForm((v) => !v)}
-                      className="min-h-[36px] px-3 rounded-xl bg-[#FF5A1F] text-white text-xs font-bold"
+                      className="min-h-[36px] px-3 rounded-xl bg-[var(--dropp-cta-bg)] text-white text-xs font-bold"
                     >
                       {showInviteForm ? t.actions.close : '+ Nouveau compte'}
                     </button>
@@ -733,7 +733,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                       <button
                         type="submit"
                         disabled={inviting}
-                        className="min-h-[42px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold disabled:opacity-50"
+                        className="min-h-[42px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold disabled:opacity-50"
                       >
                         {inviting ? 'Création...' : 'Créer le compte'}
                       </button>
@@ -881,7 +881,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                               </span>
                             )}
                             {app.auditStatus && app.auditStatus !== 'none' && (
-                              <span className="px-2 py-0.5 rounded bg-[#FF5A1F]/15 text-[#FF5A1F] font-semibold">
+                              <span className="px-2 py-0.5 rounded bg-[var(--dropp-cta-bg)]/15 text-[var(--dropp-accent)] font-semibold">
                                 Audit : {formatAuditStatusLabel(app.auditStatus, lang)}
                               </span>
                             )}
@@ -1020,7 +1020,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                                   auditStatus: app.auditStatus,
                                 })
                               }
-                              className="min-h-[40px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+                              className="min-h-[40px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold"
                             >
                               {t.actions.approve}
                             </button>
@@ -1330,7 +1330,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                             <button
                               type="button"
                               onClick={() => onResolveDispute(d.disputeId, 'resolved_buyer', noteVal)}
-                              className="min-h-[40px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+                              className="min-h-[40px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold"
                             >
                               {t.admin.refundBuyerBtn}
                             </button>
@@ -1357,7 +1357,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                                     [d.disputeId]: Number(e.target.value),
                                   }))
                                 }
-                                className="accent-[#FF5A1F]"
+                                className="accent-[var(--dropp-accent)]"
                               />
                             </label>
                             <button
@@ -1365,7 +1365,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                               onClick={() =>
                                 onResolveDispute(d.disputeId, 'resolved_partial', noteVal, splitPct)
                               }
-                              className="min-h-[36px] px-3 rounded-xl border border-[#FF5A1F]/50 text-[#FF5A1F] text-xs font-bold"
+                              className="min-h-[36px] px-3 rounded-xl border border-[var(--dropp-accent)]/50 text-[var(--dropp-accent)] text-xs font-bold"
                             >
                               Partage {splitPct}% / {100 - splitPct}%
                             </button>
@@ -1442,7 +1442,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                                 withdrawalNotes[w.requestId]
                               )
                             }
-                            className="min-h-[40px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+                            className="min-h-[40px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold"
                           >
                             {t.admin.approveWithdrawalBtn}
                           </button>
@@ -1503,7 +1503,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                             );
                           }
                         }}
-                        className="w-4 h-4 accent-[#FF5A1F]"
+                        className="w-4 h-4 accent-[var(--dropp-accent)]"
                       />
                     </label>
                   );
@@ -1512,7 +1512,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               <button
                 type="button"
                 onClick={() => handleSaveSettings({ enabledCategories: enabledCats })}
-                className="min-h-[44px] px-5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+                className="min-h-[44px] px-5 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold"
               >
                 {t.admin.saveSettingsBtn}
               </button>
@@ -1642,7 +1642,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   <button
                     type="submit"
                     disabled={savingContainer}
-                    className="min-h-[42px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold disabled:opacity-50"
+                    className="min-h-[42px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold disabled:opacity-50"
                   >
                     {savingContainer ? 'Enregistrement...' : 'Ajouter le conteneur'}
                   </button>
@@ -1809,7 +1809,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                     ),
                   })
                 }
-                className="min-h-[44px] px-5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+                className="min-h-[44px] px-5 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold"
               >
                 {t.admin.saveSettingsBtn}
               </button>
@@ -1824,7 +1824,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   type="checkbox"
                   checked={announceActive}
                   onChange={(e) => setAnnounceActive(e.target.checked)}
-                  className="w-4 h-4 accent-[#FF5A1F]"
+                  className="w-4 h-4 accent-[var(--dropp-accent)]"
                 />
               </label>
 
@@ -1859,7 +1859,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                     },
                   })
                 }
-                className="min-h-[44px] px-5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+                className="min-h-[44px] px-5 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold"
               >
                 {t.admin.saveSettingsBtn}
               </button>

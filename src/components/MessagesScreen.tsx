@@ -344,7 +344,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
             <button
               type="button"
               onClick={onOpenAuth}
-              className="w-full min-h-[44px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold"
+              className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-sm font-bold"
             >
               {t.profile.loginCta}
             </button>
@@ -358,7 +358,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
               <button
                 type="button"
                 onClick={onOpenRfqModal}
-                className="min-h-[40px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+                className="min-h-[40px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold"
               >
                 {t.rfq.createBtn}
               </button>
@@ -577,7 +577,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                       type="checkbox"
                       checked={offerCounter}
                       onChange={(e) => setOfferCounter(e.target.checked)}
-                      className="w-4 h-4 accent-[#FF5A1F]"
+                      className="w-4 h-4 accent-[var(--dropp-accent)]"
                     />
                     <span>Contre-offre</span>
                   </label>
@@ -592,7 +592,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                   </label>
                   <button
                     type="submit"
-                    className="min-h-[40px] px-3 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+                    className="min-h-[40px] px-3 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold"
                   >
                     {t.actions.submit}
                   </button>
@@ -678,7 +678,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                                 onClick={() =>
                                   onRespondOffer(activeConv.conversationId, msg.messageId, 'accepted')
                                 }
-                                className="min-h-[40px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold inline-flex items-center justify-center gap-1"
+                                className="min-h-[40px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold inline-flex items-center justify-center gap-1"
                               >
                                 <Check className="w-3.5 h-3.5" aria-hidden="true" />
                                 <span>{t.actions.accept}</span>
@@ -703,7 +703,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                             <button
                               type="button"
                               onClick={onOpenCart}
-                              className="w-full min-h-[40px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+                              className="w-full min-h-[40px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold"
                             >
                               {t.messages.offerToOrderBtn}
                             </button>
@@ -714,7 +714,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                         <div
                           className={`max-w-md px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed ${
                             isMine
-                              ? 'bg-[#FF5A1F] text-white font-medium'
+                              ? 'bg-[var(--dropp-cta-bg)] text-white font-medium'
                               : 'bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-[var(--dropp-text)]'
                           }`}
                         >
@@ -845,7 +845,7 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
                     <button
                       type="submit"
                       aria-label={t.messages.sendBtn}
-                      className="min-w-[44px] min-h-[44px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white flex items-center justify-center"
+                      className="min-w-[44px] min-h-[44px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white flex items-center justify-center"
                     >
                       <Send className="w-4 h-4" aria-hidden="true" />
                     </button>

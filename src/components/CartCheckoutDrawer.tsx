@@ -305,7 +305,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
           {checkoutDone ? (
             <div className="py-10 text-center space-y-4">
-              <CheckCircle2 className="w-12 h-12 text-[#FF5A1F] mx-auto" aria-hidden="true" />
+              <CheckCircle2 className="w-12 h-12 text-[var(--dropp-accent)] mx-auto" aria-hidden="true" />
               <h3 className="text-lg font-bold text-[var(--dropp-text)]">
                 {livePending ? t.cart.livePaymentPendingTitle : t.cart.successTitle}
               </h3>
@@ -325,7 +325,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                       href={gatewayHint.paymentUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex min-h-[40px] px-4 rounded-xl bg-[#FF5A1F] text-white font-bold items-center justify-center"
+                      className="inline-flex min-h-[40px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] text-white font-bold items-center justify-center"
                     >
                       {t.cart.openPaymentLink}
                     </a>
@@ -338,7 +338,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   onClose();
                   onViewOrders();
                 }}
-                className="min-h-[44px] px-6 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold"
+                className="min-h-[44px] px-6 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-sm font-bold"
               >
                 {t.cart.viewOrdersBtn}
               </button>
@@ -607,7 +607,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                         onClick={() => setSimulateSuccess(true)}
                         className={`min-h-[38px] rounded-lg text-xs font-bold ${
                           simulateSuccess
-                            ? 'bg-[#FF5A1F] text-white'
+                            ? 'bg-[var(--dropp-cta-bg)] text-white'
                             : 'bg-[var(--dropp-surface-alt)] text-[var(--dropp-muted)]'
                         }`}
                       >
@@ -660,7 +660,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
               type="button"
               onClick={handlePay}
               disabled={isProcessing || itemValidation.hasBlockedItems || itemValidation.hasBelowMoq}
-              className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+              className="w-full min-h-[48px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
             >
               <ShieldCheck className="w-4 h-4" aria-hidden="true" />
               <span>{isProcessing ? t.cart.processingBtn : t.cart.payNowBtn}</span>

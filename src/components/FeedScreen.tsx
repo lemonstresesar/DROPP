@@ -489,14 +489,14 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
           <button
             type="button"
             onClick={() => setDismissedTombstonePostId(tombstoneDirectPost.postId)}
-            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold transition-colors"
+            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-sm font-bold transition-colors"
           >
             {t.feed.discoverForYou}
           </button>
         </div>
       ) : catalogLoading && posts.length === 0 ? (
         <div className="max-w-sm px-6 text-center space-y-3">
-          <div className="w-10 h-10 rounded-full border-2 border-[#FF5A1F] border-t-transparent animate-spin mx-auto" />
+          <div className="w-10 h-10 rounded-full border-2 border-[var(--dropp-accent)] border-t-transparent animate-spin mx-auto" />
           <p className="text-sm text-[var(--dropp-muted)]">…</p>
         </div>
       ) : catalogError && posts.length === 0 ? (
@@ -507,7 +507,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
             <button
               type="button"
               onClick={onRetryCatalog}
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold transition-colors"
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-sm font-bold transition-colors"
             >
               {t.errors.retry}
             </button>
@@ -520,7 +520,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('foryou')}
-            className="mt-5 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold transition-colors"
+            className="mt-5 min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-sm font-bold transition-colors"
           >
             {t.feed.discoverForYou}
           </button>

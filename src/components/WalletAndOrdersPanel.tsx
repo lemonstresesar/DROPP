@@ -369,7 +369,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                       <span
                         className={`inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md ${
                           order.status === 'delivered'
-                            ? 'bg-[#FF5A1F]/15 text-[#FF5A1F] border border-[#FF5A1F]/40'
+                            ? 'bg-[var(--dropp-cta-bg)]/15 text-[var(--dropp-accent)] border border-[var(--dropp-accent)]/40'
                             : order.status === 'disputed'
                             ? 'bg-[#E5484D]/15 text-[#B42328] dark:text-[#FCA5A5] border border-[#E5484D]/40'
                             : order.status === 'cancelled'
@@ -489,7 +489,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                             }
                             setRetryingOrderId(null);
                           }}
-                          className="min-h-[38px] px-3.5 rounded-lg bg-[#FF5A1F] hover:bg-[#E54E19] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                          className="min-h-[38px] px-3.5 rounded-lg bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
                         >
                           <RefreshCw
                             className={`w-3.5 h-3.5 ${retryingOrderId === order.orderId ? 'animate-spin' : ''}`}
@@ -513,7 +513,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                               href={retryHintByOrder[order.orderId].paymentUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex min-h-[36px] px-3 rounded-lg bg-[#FF5A1F] text-white font-bold items-center"
+                              className="inline-flex min-h-[36px] px-3 rounded-lg bg-[var(--dropp-cta-bg)] text-white font-bold items-center"
                             >
                               {t.cart.openPaymentLink}
                             </a>
@@ -538,7 +538,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                             await onConfirmDelivery(order.orderId);
                           }
                         }}
-                        className="min-h-[40px] px-3.5 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                        className="min-h-[40px] px-3.5 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold inline-flex items-center gap-1.5"
                       >
                         <Check className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>{t.orders.confirmReceiptBtn}</span>
@@ -648,7 +648,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                               setConfirmPinError('PIN refusé ou confirmation impossible.');
                             }
                           }}
-                          className="min-h-[38px] px-4 rounded-xl bg-[#FF5A1F] text-white text-xs font-bold"
+                          className="min-h-[38px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] text-white text-xs font-bold"
                         >
                           Confirmer réception
                         </button>
@@ -729,7 +729,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                             type="checkbox"
                             checked={reviewAnonymous}
                             onChange={(e) => setReviewAnonymous(e.target.checked)}
-                            className="w-4 h-4 accent-[#FF5A1F]"
+                            className="w-4 h-4 accent-[var(--dropp-accent)]"
                           />
                           <span>Avis anonyme</span>
                         </label>
@@ -777,7 +777,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                               setReviewPhotoUrls([]);
                             }
                           }}
-                          className="min-h-[38px] px-4 rounded-xl bg-[#FF5A1F] text-white text-xs font-bold disabled:opacity-50"
+                          className="min-h-[38px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] text-white text-xs font-bold disabled:opacity-50"
                         >
                           {t.product.submitReview}
                         </button>
@@ -991,7 +991,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="flex-1 min-h-[42px] rounded-xl bg-[#FF5A1F] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                  className="flex-1 min-h-[42px] rounded-xl bg-[var(--dropp-cta-bg)] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
                 >
                   <Printer className="w-4 h-4" aria-hidden="true" />
                   <span>Imprimer / PDF</span>
@@ -1200,7 +1200,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
               type="button"
               disabled={walletBusy}
               onClick={handleDeposit}
-              className="min-h-[44px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-2"
+              className="min-h-[44px] rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-2"
             >
               <ArrowDownLeft className="w-4 h-4" aria-hidden="true" />
               <span>{t.wallet.depositBtn}</span>
@@ -1230,7 +1230,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                   href={depositGatewayHint.paymentUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex min-h-[38px] px-4 rounded-xl bg-[#FF5A1F] text-white font-bold items-center"
+                  className="inline-flex min-h-[38px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] text-white font-bold items-center"
                 >
                   {t.cart.openPaymentLink}
                 </a>
@@ -1305,7 +1305,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                     setPinMsg(res.error || 'Échec de mise à jour du PIN.');
                   }
                 }}
-                className="min-h-[38px] px-4 rounded-xl bg-[#FF5A1F] text-white text-xs font-bold disabled:opacity-50"
+                className="min-h-[38px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] text-white text-xs font-bold disabled:opacity-50"
               >
                 {session.hasEscrowPin ? 'Modifier le PIN' : 'Activer le PIN'}
               </button>
@@ -1668,7 +1668,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
               aria-label={pref.label}
               onClick={() => onToggleNotifPref(pref.key)}
               className={`min-w-[48px] h-6 rounded-full p-0.5 transition-colors ${
-                notifPrefs[pref.key] ? 'bg-[#FF5A1F]' : 'bg-[var(--dropp-border-strong)]'
+                notifPrefs[pref.key] ? 'bg-[var(--dropp-cta-bg)]' : 'bg-[var(--dropp-border-strong)]'
               }`}
             >
               <span
@@ -1708,7 +1708,7 @@ export const WalletAndOrdersPanel: React.FC<WalletAndOrdersPanelProps> = ({
                   const ok = await onApplyReferralCode(referralInput);
                   setReferralFeedback(ok ? 'ok' : 'err');
                 }}
-                className="min-h-[42px] px-4 rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-xs font-bold"
+                className="min-h-[42px] px-4 rounded-xl bg-[var(--dropp-cta-bg)] hover:bg-[var(--dropp-cta-hover)] text-white text-xs font-bold"
               >
                 {t.profile.referralApplyBtn}
               </button>
