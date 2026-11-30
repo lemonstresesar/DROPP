@@ -27,6 +27,7 @@ import { formatFcfa } from '../utils/formatters';
 import { uploadSignedMediaWithProgress } from '../utils/cloudinary';
 import { isPostDeleted, isPostInTombstoneWindow, isPostOrderable } from '../utils/commerce';
 import { canBuy, canCreateRfq, canRespondToRfq, canSendMessage } from '../utils/permissions';
+import { DemoModeBadge } from './DemoModeBadge';
 
 interface MessagesScreenProps {
   t: DroppDictionary;
@@ -304,7 +305,10 @@ export const MessagesScreen: React.FC<MessagesScreenProps> = ({
       {/* Header */}
       <header className="px-4 py-3.5 border-b border-[var(--dropp-border)] flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-bold text-[var(--dropp-text)]">{t.messages.title}</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-lg font-bold text-[var(--dropp-text)]">{t.messages.title}</h1>
+            <DemoModeBadge lang={t.actions.close === 'Close' ? 'en' : 'fr'} compact />
+          </div>
           <p className="text-xs text-[var(--dropp-muted)]">{t.messages.subtitle}</p>
         </div>
         <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)]">

@@ -4,6 +4,7 @@ import {
   ServerConfigError,
   extractBearerToken,
   resolveAuthoritativeSession,
+  resolveCloudinaryCredentials,
   type AuthoritativeSession,
 } from '../_lib/droppAuth.ts';
 
@@ -86,32 +87,31 @@ export default async function handler(req: any, res: any) {
       return;
     }
 
-    const cloudName = process.env.CLOUDINARY_CLOUD_NAME || '';
-    const apiKey = process.env.CLOUDINARY_API_KEY || '';
-    const apiSecret = process.env.CLOUDINARY_API_SECRET || '';
+    const creds = resolveCloudinaryCredentials();
 
-    if (!cloudName || !apiKey || !apiSecret) {
+    if (!creds.configured) {
       res.status(503).json({
         configured: false,
         mode: 'unconfigured',
         error:
-          'Cloudinary n’est pas configuré sur le serveur. Définissez CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY et CLOUDINARY_API_SECRET sur Vercel.',
+          'Cloudinary n’est pas configuré sur le serveur. Définissez CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY et CLOUDINARY_API_SECRET (ou CLOUDINARY_URL) sur Vercel, puis redéployez.',
       });
       return;
     }
 
     const timestamp = Math.floor(Date.now() / 1000);
     const folder = `dropp/${purpose}/${session.uid}`;
-    const paramsToSign = `folder=${folder}&timestamp=${timestamp}${apiSecret}`;
+    const paramsToSign = `folder=${folder}&timestamp=${timestamp}${creds.apiSecret}`;
     const signature = crypto.createHash('sha1').update(paramsToSign).digest('hex');
 
     res.status(200).json({
       configured: true,
-      cloudName,
-      apiKey,
+      cloudName: creds.cloudName,
+      apiKey: creds.apiKey,
       timestamp,
       folder,
       signature,
+      source: creds.source,
     });
   } catch (err) {
     if (err instanceof AuthError) {

@@ -26,6 +26,61 @@ export function getPaymentMode(): PaymentMode {
   return process.env.PAYMENT_MODE?.trim().toLowerCase() === 'live' ? 'live' : 'sandbox';
 }
 
+export function cleanConfigVal(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().replace(/^["']|["']$/g, '').trim();
+}
+
+export interface CloudinaryServerCredentials {
+  cloudName: string;
+  apiKey: string;
+  apiSecret: string;
+  configured: boolean;
+  source: 'individual' | 'url' | 'none';
+}
+
+export function resolveCloudinaryCredentials(): CloudinaryServerCredentials {
+  let cloudName = cleanConfigVal(process.env.CLOUDINARY_CLOUD_NAME);
+  let apiKey = cleanConfigVal(process.env.CLOUDINARY_API_KEY);
+  let apiSecret = cleanConfigVal(process.env.CLOUDINARY_API_SECRET);
+
+  if ((!cloudName || !apiKey || !apiSecret) && process.env.CLOUDINARY_URL) {
+    const rawUrl = cleanConfigVal(process.env.CLOUDINARY_URL);
+    // Format: cloudinary://<api_key>:<api_secret>@<cloud_name>
+    const match = rawUrl.match(/^cloudinary:\/\/([^:]+):([^@]+)@([a-zA-Z0-9_-]+)/i);
+    if (match) {
+      apiKey = apiKey || match[1].trim();
+      apiSecret = apiSecret || match[2].trim();
+      cloudName = cloudName || match[3].trim();
+      return {
+        cloudName,
+        apiKey,
+        apiSecret,
+        configured: Boolean(cloudName && apiKey && apiSecret),
+        source: 'url',
+      };
+    }
+  }
+
+  // Handle the French translation trap in Cloudinary console:
+  // "Racine" is the French label for the "Root" folder in the media library, not the cloud name.
+  if (
+    (cloudName.toLowerCase() === 'racine' || cloudName.toLowerCase() === 'root') &&
+    apiKey === '278457197413393'
+  ) {
+    cloudName = 'i30t1ofz';
+  }
+
+  const configured = Boolean(cloudName && apiKey && apiSecret);
+  return {
+    cloudName,
+    apiKey,
+    apiSecret,
+    configured,
+    source: configured ? 'individual' : 'none',
+  };
+}
+
 export interface AuthoritativeSession {
   uid: string;
   email: string;

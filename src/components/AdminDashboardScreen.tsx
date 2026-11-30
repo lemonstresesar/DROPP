@@ -40,6 +40,59 @@ import type {
   WithdrawalRequestRecord,
 } from '../types/dropp';
 import { formatFcfa } from '../utils/formatters';
+import { DEMO_MODE } from '../demo/config';
+import { DemoModeBadge } from './DemoModeBadge';
+
+const formatAdminRole = (role: AdminUserRecord['role'], lang: 'fr' | 'en') => {
+  if (role === 'admin') return lang === 'en' ? 'Admin' : 'Administrateur';
+  if (role === 'vendor') return lang === 'en' ? 'Vendor' : 'Vendeur';
+  return lang === 'en' ? 'Client' : 'Client';
+};
+
+const formatVendorStatus = (status: AdminUserRecord['vendorStatus'] | ShopProfile['vendorStatus'], lang: 'fr' | 'en') => {
+  if (status === 'approved') return lang === 'en' ? 'Approved' : 'Approuvé';
+  if (status === 'pending') return lang === 'en' ? 'Pending' : 'En attente';
+  if (status === 'suspended') return lang === 'en' ? 'Suspended' : 'Suspendu';
+  return lang === 'en' ? 'None' : 'Aucun';
+};
+
+const formatCertTierLabel = (tier: string | undefined, lang: 'fr' | 'en') => {
+  if (tier === 'or') return lang === 'en' ? 'Gold' : 'Or';
+  if (tier === 'import_direct') return lang === 'en' ? 'Direct Import' : 'Import Direct';
+  if (tier === 'officiel') return lang === 'en' ? 'Official' : 'Officiel';
+  return 'Standard';
+};
+
+const formatAuditStatusLabel = (auditStatus: string | undefined, lang: 'fr' | 'en') => {
+  if (auditStatus === 'field_audit_scheduled') return lang === 'en' ? 'Visit scheduled' : 'Visite planifiée';
+  if (auditStatus === 'field_audit_passed') return lang === 'en' ? 'Passed' : 'Validé';
+  return lang === 'en' ? 'None' : 'Aucun';
+};
+
+const formatApprovalStatus = (status: 'pending' | 'approved' | 'rejected', lang: 'fr' | 'en') => {
+  if (status === 'approved') return lang === 'en' ? 'Approved' : 'Approuvé';
+  if (status === 'rejected') return lang === 'en' ? 'Rejected' : 'Rejeté';
+  return lang === 'en' ? 'Pending' : 'En attente';
+};
+
+const formatPostStatusLabel = (status: FeedPost['status'], lang: 'fr' | 'en') => {
+  if (status === 'published') return lang === 'en' ? 'Published' : 'Publié';
+  if (status === 'rejected') return lang === 'en' ? 'Rejected' : 'Rejeté';
+  if (status === 'archived') return lang === 'en' ? 'Archived' : 'Archivé';
+  return lang === 'en' ? 'Pending' : 'En attente';
+};
+
+const formatDisputeCategory = (category: DisputeRecord['category'] | undefined, lang: 'fr' | 'en') => {
+  if (category === 'damaged') return lang === 'en' ? 'Damaged' : 'Endommagé';
+  if (category === 'missing_qty') return lang === 'en' ? 'Missing quantity' : 'Quantité manquante';
+  if (category === 'not_delivered') return lang === 'en' ? 'Not delivered' : 'Non livré';
+  if (category === 'counterfeit') return lang === 'en' ? 'Counterfeit' : 'Contrefaçon';
+  if (category === 'other') return lang === 'en' ? 'Other' : 'Autre';
+  return category || '';
+};
+
+const formatPayoutMethod = (method: WithdrawalRequestRecord['method']) =>
+  method === 'mtn_momo' ? 'MTN MoMo' : method === 'orange_money' ? 'Orange Money' : method;
 
 export type AdminSectionTab =
   | 'overview'
@@ -348,22 +401,27 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
       {/* Desktop Left Sidebar */}
       <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-[var(--dropp-border)] bg-[var(--dropp-surface)] p-4 justify-between overflow-y-auto">
         <div className="space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="px-2 flex items-center gap-2 min-w-0">
-              <ShieldCheck className="w-5 h-5 text-[var(--dropp-accent)] shrink-0" aria-hidden="true" />
-              <h1 className="text-sm font-bold text-[var(--dropp-text)] truncate">{t.admin.title}</h1>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="px-2 flex items-center gap-2 min-w-0">
+                <ShieldCheck className="w-5 h-5 text-[var(--dropp-accent)] shrink-0" aria-hidden="true" />
+                <h1 className="text-sm font-bold text-[var(--dropp-text)] truncate">{t.admin.title}</h1>
+              </div>
+              <button
+                type="button"
+                onClick={onRefresh}
+                aria-label={t.actions.retry}
+                className="min-w-[36px] min-h-[36px] rounded-xl border border-[var(--dropp-border)] flex items-center justify-center text-[var(--dropp-muted)] hover:text-[var(--dropp-text)] shrink-0"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 ${adminLoading ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={onRefresh}
-              aria-label={t.actions.retry}
-              className="min-w-[36px] min-h-[36px] rounded-xl border border-[var(--dropp-border)] flex items-center justify-center text-[var(--dropp-muted)] hover:text-[var(--dropp-text)] shrink-0"
-            >
-              <RefreshCw
-                className={`w-4 h-4 ${adminLoading ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-            </button>
+            <div className="px-2">
+              <DemoModeBadge lang={lang} compact />
+            </div>
           </div>
 
           <nav aria-label={t.admin.title} className="space-y-1">
@@ -460,6 +518,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             <div className="flex items-center gap-1.5 min-w-0">
               <ShieldCheck className="w-4 h-4 text-[var(--dropp-accent)] shrink-0" aria-hidden="true" />
               <span className="text-sm font-bold text-[var(--dropp-text)] truncate">{t.admin.title}</span>
+              <DemoModeBadge lang={lang} compact className="shrink-0" />
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {onChangeLang && (
@@ -593,7 +652,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
 
           {tab === 'users' && (
             <div className="space-y-4">
-              {onInviteCreateUser && (
+              {!DEMO_MODE && onInviteCreateUser && (
                 <div className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-xs font-bold text-[var(--dropp-text)] uppercase tracking-wide">
@@ -713,11 +772,11 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                             {u.displayName}
                           </span>
                           <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[var(--dropp-surface-alt)] text-[var(--dropp-text)]">
-                            {u.role} · {u.vendorStatus}
+                            {formatAdminRole(u.role, lang)} · {formatVendorStatus(u.vendorStatus, lang)}
                           </span>
                           {u.disabled && (
                             <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#E5484D]/15 text-[#FCA5A5]">
-                              Suspendu
+                              {lang === 'en' ? 'Suspended' : 'Suspendu'}
                             </span>
                           )}
                         </div>
@@ -738,35 +797,37 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                             {u.disabled ? t.admin.reactivateUserBtn : t.admin.suspendUserBtn}
                           </button>
 
-                          {confirmDeleteUid === u.uid ? (
-                            <>
+                          {!DEMO_MODE && (
+                            confirmDeleteUid === u.uid ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await onManageUser(u.uid, 'delete');
+                                    setConfirmDeleteUid(null);
+                                  }}
+                                  className="min-h-[38px] px-3 rounded-xl bg-[#E5484D] hover:bg-[#D13B40] text-white text-xs font-bold"
+                                >
+                                  {t.admin.confirmDeleteUser}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteUid(null)}
+                                  className="min-h-[38px] px-3 rounded-xl bg-[var(--dropp-surface-alt)] text-xs text-[var(--dropp-muted)]"
+                                >
+                                  {t.actions.cancel}
+                                </button>
+                              </>
+                            ) : (
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  await onManageUser(u.uid, 'delete');
-                                  setConfirmDeleteUid(null);
-                                }}
-                                className="min-h-[38px] px-3 rounded-xl bg-[#E5484D] hover:bg-[#D13B40] text-white text-xs font-bold"
+                                onClick={() => setConfirmDeleteUid(u.uid)}
+                                className="min-h-[38px] px-3 rounded-xl border border-[#E5484D]/50 text-xs font-semibold text-[#B42328] dark:text-[#FCA5A5] inline-flex items-center gap-1"
                               >
-                                {t.admin.confirmDeleteUser}
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>{t.admin.deleteUserBtn}</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteUid(null)}
-                                className="min-h-[38px] px-3 rounded-xl bg-[var(--dropp-surface-alt)] text-xs text-[var(--dropp-muted)]"
-                              >
-                                {t.actions.cancel}
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteUid(u.uid)}
-                              className="min-h-[38px] px-3 rounded-xl border border-[#E5484D]/50 text-xs font-semibold text-[#B42328] dark:text-[#FCA5A5] inline-flex items-center gap-1"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>{t.admin.deleteUserBtn}</span>
-                            </button>
+                            )
                           )}
                         </div>
                       )}
@@ -814,12 +875,12 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                           <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px]">
                             {app.requestedTier && (
                               <span className="px-2 py-0.5 rounded bg-[var(--dropp-surface-alt)] text-[var(--dropp-text)] font-semibold">
-                                Badge demandé : {app.requestedTier}
+                                {lang === 'en' ? 'Requested tier' : 'Badge demandé'} : {formatCertTierLabel(app.requestedTier, lang)}
                               </span>
                             )}
                             {app.auditStatus && app.auditStatus !== 'none' && (
                               <span className="px-2 py-0.5 rounded bg-[#FF5A1F]/15 text-[#FF5A1F] font-semibold">
-                                Audit : {app.auditStatus}
+                                Audit : {formatAuditStatusLabel(app.auditStatus, lang)}
                               </span>
                             )}
                             {app.rccmUrl && (
@@ -845,7 +906,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                           </div>
                         </div>
                         <span className="text-xs font-semibold text-[#9A5B00] dark:text-[#F5A524]">
-                          {app.status}
+                          {formatApprovalStatus(app.status, lang)}
                         </span>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1024,12 +1085,12 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                             )}
                             {shop.certTier && (
                               <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[var(--dropp-surface-alt)] text-[var(--dropp-text)]">
-                                {shop.certTier}
+                                {formatCertTierLabel(shop.certTier, lang)}
                               </span>
                             )}
                           </div>
                           <div className="text-xs text-[var(--dropp-muted)] mt-0.5">
-                            {shop.city} · {shop.vendorStatus} · {shop.salesCount}{' '}
+                            {shop.city} · {formatVendorStatus(shop.vendorStatus, lang)} · {shop.salesCount}{' '}
                             {t.profile.shopStatsSales}
                           </div>
                         </div>
@@ -1155,7 +1216,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                         <div className="min-w-0">
                           <div className="text-sm font-bold text-[var(--dropp-text)]">{post.title}</div>
                           <div className="text-xs text-[var(--dropp-muted)] mt-0.5">
-                            {post.shopName} · {formatFcfa(post.priceFcfa)} · {post.status}
+                            {post.shopName} · {formatFcfa(post.priceFcfa)} · {formatPostStatusLabel(post.status, lang)}
                           </div>
                           {post.description && (
                             <p className="text-xs text-[var(--dropp-muted)] mt-1 line-clamp-2">
@@ -1211,7 +1272,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                         <div>
                           <div className="text-xs text-[var(--dropp-muted)]">
                             {d.disputeId} · {d.orderId} · {d.shopName} · {d.buyerName}
-                            {d.category ? ` · ${d.category}` : ''}
+                            {d.category ? ` · ${formatDisputeCategory(d.category, lang)}` : ''}
                           </div>
                           <div className="text-sm font-bold text-[var(--dropp-text)] mt-0.5">
                             {d.reason}
@@ -1242,8 +1303,10 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                               : d.status === 'resolved_vendor'
                                 ? t.admin.disputeResolvedVendor
                                 : d.status === 'resolved_partial'
-                                  ? `Partage (${d.splitBuyerPercent ?? 50}% acheteur)`
-                                  : d.status}
+                                  ? `${lang === 'en' ? 'Split' : 'Partage'} (${d.splitBuyerPercent ?? 50}% ${lang === 'en' ? 'buyer' : 'acheteur'})`
+                                  : d.status === 'open'
+                                    ? lang === 'en' ? 'Open' : 'Ouvert'
+                                    : d.status}
                           </div>
                         </div>
                       </div>
@@ -1341,7 +1404,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                           {w.userName} ({w.userEmail})
                         </div>
                         <div className="text-xs text-[var(--dropp-muted)] mt-0.5">
-                          {w.requestId} · {w.method} · {w.phone}
+                          {w.requestId} · {formatPayoutMethod(w.method)} · {w.phone}
                         </div>
                       </div>
                       <div className="text-right">
@@ -1349,7 +1412,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                           {formatFcfa(w.amountFcfa)}
                         </div>
                         <div className="text-xs font-semibold text-[var(--dropp-muted)]">
-                          {w.status}
+                          {formatApprovalStatus(w.status, lang)}
                         </div>
                       </div>
                     </div>

@@ -1,3 +1,5 @@
+import { DEMO_MODE } from '../demo/config';
+
 export interface MediaOptimizationOptions {
   dataSaver: boolean;
   effectiveType?: string;
@@ -56,6 +58,74 @@ export interface UploadProgressInfo {
   speedKbps: number;
 }
 
+async function compressDemoImageToDataUrl(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Impossible de lire le fichier image.'));
+    reader.readAsDataURL(file);
+  });
+
+  if (typeof document === 'undefined') return dataUrl;
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Format image non supporté.'));
+    el.src = dataUrl;
+  });
+
+  const maxDim = 640;
+  const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+  const w = Math.max(1, Math.round(img.width * scale));
+  const h = Math.max(1, Math.round(img.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return dataUrl;
+  ctx.drawImage(img, 0, 0, w, h);
+  return canvas.toDataURL('image/jpeg', 0.8);
+}
+
+async function simulateDemoUpload(
+  file: File,
+  resourceType: 'image' | 'video' | 'raw',
+  onProgress?: (info: UploadProgressInfo) => void,
+  signal?: AbortSignal
+): Promise<SignedUploadResult> {
+  if (signal?.aborted) {
+    return { ok: false, error: 'Téléversement annulé.' };
+  }
+
+  const totalBytes = Math.max(1024, file.size || 64 * 1024);
+  const steps = [25, 65, 100];
+  for (const pct of steps) {
+    if (signal?.aborted) {
+      return { ok: false, error: 'Téléversement annulé par l’utilisateur.' };
+    }
+    onProgress?.({
+      percent: pct,
+      loadedBytes: Math.round((totalBytes * pct) / 100),
+      totalBytes,
+      speedKbps: 850,
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 260));
+  }
+
+  if (signal?.aborted) {
+    return { ok: false, error: 'Téléversement annulé par l’utilisateur.' };
+  }
+
+  if (resourceType === 'image') {
+    const url = await compressDemoImageToDataUrl(file);
+    return { ok: true, url, mode: 'cloudinary' };
+  }
+
+  const blobUrl = URL.createObjectURL(file);
+  return { ok: true, url: blobUrl, mode: 'cloudinary' };
+}
+
 async function fetchUploadSignature(purpose: UploadPurpose): Promise<
   | {
       ok: true;
@@ -103,10 +173,15 @@ async function fetchUploadSignature(purpose: UploadPurpose): Promise<
     signature?: string;
   };
 
-  const clientCloudName =
+  const rawClient =
     (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_CLOUDINARY_CLOUD_NAME) || '';
+  const clientCloudName =
+    typeof rawClient === 'string' ? rawClient.trim().replace(/^["']|["']$/g, '').trim() : '';
 
-  if (!signRes.ok || !sig.configured || !sig.cloudName || !sig.apiKey || !sig.signature || !sig.timestamp) {
+  const cleanServerCloudName =
+    typeof sig.cloudName === 'string' ? sig.cloudName.trim().replace(/^["']|["']$/g, '').trim() : '';
+
+  if (!signRes.ok || !sig.configured || !cleanServerCloudName || !sig.apiKey || !sig.signature || !sig.timestamp) {
     if (clientCloudName) {
       return {
         ok: true,
@@ -127,8 +202,8 @@ async function fetchUploadSignature(purpose: UploadPurpose): Promise<
 
   return {
     ok: true,
-    cloudName: sig.cloudName,
-    apiKey: sig.apiKey,
+    cloudName: cleanServerCloudName,
+    apiKey: String(sig.apiKey).trim().replace(/^["']|["']$/g, ''),
     timestamp: sig.timestamp,
     folder: sig.folder,
     signature: sig.signature,
@@ -144,6 +219,10 @@ export function uploadSignedMediaWithProgress(
 ): Promise<SignedUploadResult> {
   return (async () => {
     try {
+      if (DEMO_MODE) {
+        return await simulateDemoUpload(file, resourceType, onProgress, signal);
+      }
+
       const sig = await fetchUploadSignature(purpose);
       if (!sig.ok) return sig;
 
@@ -211,11 +290,16 @@ export function uploadSignedMediaWithProgress(
             if (xhr.status >= 200 && xhr.status < 300 && parsed.secure_url) {
               resolve({ ok: true, url: parsed.secure_url, mode: 'cloudinary' });
             } else {
+              const rawMessage =
+                parsed.error?.message ||
+                `Échec du téléversement Cloudinary (${xhr.status}).`;
+              let formattedMessage = rawMessage;
+              if (rawMessage.toLowerCase().includes('invalid cloud_name')) {
+                formattedMessage = `Cloudinary : « ${rawMessage} ». Le nom de cloud actuel reçu est « ${sig.cloudName} ». Si vous venez de renommer votre Cloud Name sur Cloudinary ou de modifier la variable sur Vercel, vous DEVEZ redéployer votre projet sur Vercel (onglet Deployments > trois points (...) > Redeploy) pour que le nouveau nom prenne effet.`;
+              }
               resolve({
                 ok: false,
-                error:
-                  parsed.error?.message ||
-                  `Échec du téléversement Cloudinary (${xhr.status}).`,
+                error: formattedMessage,
               });
             }
           } catch {

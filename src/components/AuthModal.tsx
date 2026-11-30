@@ -1,15 +1,60 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import { RotateCcw, Shield, ShoppingBag, Store, UserCheck, X } from 'lucide-react';
 import type { DroppDictionary } from '../i18n/translations';
+import type { LanguageCode } from '../types/dropp';
 import { getFirebaseServices } from '../lib/firebase';
+import { DEMO_MODE } from '../demo/config';
+import { DEMO_ACCOUNTS } from '../demo/seed';
+import { demoSignInCredentials, demoSignInQuick } from '../demo/api';
 import { DroppLogo } from './DroppLogo';
+import { DemoModeBadge } from './DemoModeBadge';
 
 interface AuthModalProps {
   t: DroppDictionary;
+  lang?: LanguageCode;
+  onResetDemo?: () => void;
   onClose: () => void;
 }
 
-export const AuthModal: React.FC<AuthModalProps> = ({ t, onClose }) => {
+const DEMO_ACCOUNT_HINTS: Record<string, { fr: string; en: string; roleTagFr: string; roleTagEn: string }> = {
+  client: {
+    roleTagFr: 'Acheteur',
+    roleTagEn: 'Buyer',
+    fr: 'Catalogue, panier, séquestre, RFQ · Portefeuille 100 000 FCFA',
+    en: 'Catalog, cart, escrow, RFQ · 100,000 FCFA wallet',
+  },
+  vendeur1: {
+    roleTagFr: 'Vendeur certifié',
+    roleTagEn: 'Verified vendor',
+    fr: 'Publication directe, commandes, promos · 45 000 / 50 500 FCFA',
+    en: 'Direct publishing, orders, promos · 45,000 / 50,500 FCFA',
+  },
+  vendeur2: {
+    roleTagFr: 'Vendeur standard',
+    roleTagEn: 'Standard vendor',
+    fr: 'Publications soumises à modération admin · 18 000 / 40 500 FCFA',
+    en: 'Posts require admin moderation · 18,000 / 40,500 FCFA',
+  },
+  vendeur3: {
+    roleTagFr: 'Vendeur en attente',
+    roleTagEn: 'Pending KYC vendor',
+    fr: 'Dossier CNI soumis, en attente de validation admin',
+    en: 'ID verification dossier pending admin review',
+  },
+  admin: {
+    roleTagFr: 'Super Admin',
+    roleTagEn: 'Super Admin',
+    fr: 'Console de gestion : KYC, litiges, retraits, modération',
+    en: 'Management console: KYC, disputes, withdrawals, moderation',
+  },
+};
+
+export const AuthModal: React.FC<AuthModalProps> = ({
+  t,
+  lang = 'fr',
+  onResetDemo,
+  onClose,
+}) => {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -19,6 +64,214 @@ export const AuthModal: React.FC<AuthModalProps> = ({ t, onClose }) => {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+  const [confirmDemoReset, setConfirmDemoReset] = useState(false);
+
+  const handleDemoQuickLogin = (uid: string) => {
+    setErrorMsg('');
+    const sess = demoSignInQuick(uid);
+    if (!sess) {
+      setErrorMsg(
+        lang === 'en'
+          ? 'Invalid demo credentials'
+          : 'Identifiants de démonstration incorrects'
+      );
+      return;
+    }
+    onClose();
+  };
+
+  const handleDemoCredentialsSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    const result = demoSignInCredentials(email, password);
+    if (!result.ok) {
+      setErrorMsg(
+        lang === 'en'
+          ? 'Invalid demo credentials'
+          : 'Identifiants de démonstration incorrects'
+      );
+      return;
+    }
+    onClose();
+  };
+
+  if (DEMO_MODE) {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+        onClick={onClose}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.auth.loginTitle}
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-[var(--dropp-elevated)] border-t sm:border border-[var(--dropp-border)] rounded-t-3xl sm:rounded-2xl p-6 shadow-2xl space-y-4"
+        >
+          <div className="flex items-center justify-between">
+            <DroppLogo />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t.actions.close}
+              className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-full text-[var(--dropp-muted)] hover:text-[var(--dropp-text)] hover:bg-[var(--dropp-surface-alt)]"
+            >
+              <X className="w-5 h-5" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            <DemoModeBadge lang={lang} />
+            <h2 className="text-xl font-bold text-[var(--dropp-text)]">
+              {t.auth.loginTitle}
+            </h2>
+            <p className="text-xs text-[var(--dropp-muted)]">
+              {lang === 'en'
+                ? 'Choose a demo profile in one tap or sign in with password demo1234.'
+                : 'Choisissez un profil de démonstration en un toucher ou connectez-vous (mot de passe : demo1234).'}
+            </p>
+          </div>
+
+          {errorMsg && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-[#E5484D]/12 border border-[#E5484D]/40 text-xs text-[#B42328] dark:text-[#FCA5A5] leading-relaxed"
+            >
+              {errorMsg}
+            </div>
+          )}
+
+          <div className="space-y-2">
+            {DEMO_ACCOUNTS.map((account) => {
+              const hint = DEMO_ACCOUNT_HINTS[account.uid];
+              const Icon =
+                account.uid === 'admin'
+                  ? Shield
+                  : account.uid === 'client'
+                    ? ShoppingBag
+                    : account.uid === 'vendeur3'
+                      ? UserCheck
+                      : Store;
+              return (
+                <button
+                  key={account.uid}
+                  type="button"
+                  data-testid={`demo-login-${account.uid}`}
+                  onClick={() => handleDemoQuickLogin(account.uid)}
+                  className="w-full p-3 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] hover:border-[#FF5A1F] text-left transition-colors flex items-start gap-3"
+                >
+                  <span className="w-9 h-9 rounded-lg bg-[#FF5A1F]/12 text-[#FF5A1F] flex items-center justify-center shrink-0 mt-0.5">
+                    <Icon className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[var(--dropp-text)] truncate">
+                        {lang === 'en' ? 'Sign in as' : 'Se connecter en tant que'} {account.displayName}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-[var(--dropp-surface-alt)] text-[10px] font-semibold text-[var(--dropp-accent)] shrink-0">
+                        {lang === 'en' ? hint?.roleTagEn : hint?.roleTagFr}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-[var(--dropp-muted)] leading-snug">
+                      {lang === 'en' ? hint?.en : hint?.fr}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-3 text-xs text-[var(--dropp-muted)]">
+            <span className="flex-1 h-px bg-[var(--dropp-border)]" />
+            <span>{t.auth.orDivider}</span>
+            <span className="flex-1 h-px bg-[var(--dropp-border)]" />
+          </div>
+
+          <form onSubmit={handleDemoCredentialsSubmit} className="space-y-3">
+            <div>
+              <label htmlFor="demo-auth-email" className="block text-xs font-medium text-[var(--dropp-muted)] mb-1">
+                {t.auth.emailLabel}
+              </label>
+              <input
+                id="demo-auth-email"
+                type="email"
+                required
+                placeholder="client@dropp.test"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-sm text-[var(--dropp-text)] focus:outline-none focus:border-[var(--dropp-accent)]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="demo-auth-password" className="block text-xs font-medium text-[var(--dropp-muted)] mb-1">
+                {t.auth.passwordLabel}
+              </label>
+              <input
+                id="demo-auth-password"
+                type="password"
+                required
+                placeholder="demo1234"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--dropp-input)] border border-[var(--dropp-border)] text-sm text-[var(--dropp-text)] focus:outline-none focus:border-[var(--dropp-accent)]"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full min-h-[46px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white font-bold text-sm transition-colors"
+            >
+              {t.auth.loginSubmit}
+            </button>
+          </form>
+
+          {onResetDemo && (
+            <div className="pt-2 border-t border-[var(--dropp-border)]">
+              {!confirmDemoReset ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDemoReset(true)}
+                  className="w-full min-h-[40px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-xs font-semibold text-[var(--dropp-muted)] hover:text-[var(--dropp-text)] flex items-center justify-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === 'en' ? 'Reset demo' : 'Réinitialiser la démo'}</span>
+                </button>
+              ) : (
+                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/40 space-y-2 text-xs">
+                  <p className="text-[var(--dropp-text)] font-medium">
+                    {lang === 'en'
+                      ? 'Restore initial catalog, balances, and orders?'
+                      : 'Restaurer les données, soldes et commandes d’origine ?'}
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onResetDemo();
+                        setConfirmDemoReset(false);
+                        onClose();
+                      }}
+                      className="flex-1 min-h-[36px] rounded-lg bg-[#FF5A1F] text-white font-bold"
+                    >
+                      {lang === 'en' ? 'Confirm' : 'Confirmer'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDemoReset(false)}
+                      className="flex-1 min-h-[36px] rounded-lg bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-[var(--dropp-text)] font-semibold"
+                    >
+                      {t.actions.cancel}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

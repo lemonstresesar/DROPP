@@ -33,10 +33,11 @@ import {
 } from '../utils/commerce';
 import {
   canCreateRfq,
-  canRequestVendorKyc,
   isApprovedVendorUser,
   isPendingVendorUser,
 } from '../utils/permissions';
+import { DEMO_MODE } from '../demo/config';
+import { demoDirectory } from '../demo/api';
 
 interface SheetWrapperProps {
   title: string;
@@ -132,6 +133,10 @@ export const CommentsSheet: React.FC<CommentsSheetProps> = ({
     setMentionQuery(q);
     const timer = setTimeout(async () => {
       try {
+        if (DEMO_MODE) {
+          setMentionSuggestions(demoDirectory(q).slice(0, 6));
+          return;
+        }
         const res = await fetch(`/api/directory?q=${encodeURIComponent(q)}`);
         if (!res.ok) return;
         const json = (await res.json()) as { entries?: DirectoryEntry[] };
@@ -864,7 +869,6 @@ export const CreateActionSheet: React.FC<CreateActionSheetProps> = ({
   const isApprovedVendor = isApprovedVendorUser(session);
   const isPendingVendor = isPendingVendorUser(session);
   const allowRfq = canCreateRfq(session);
-  const allowKyc = canRequestVendorKyc(session);
 
   const title = isPendingVendor
     ? t.sheets.createPendingTitle
@@ -955,18 +959,6 @@ export const CreateActionSheet: React.FC<CreateActionSheetProps> = ({
                 className="w-full min-h-[48px] rounded-xl bg-[#FF5A1F] hover:bg-[#E54E19] text-white text-sm font-bold transition-colors"
               >
                 {t.sheets.openRfqModal}
-              </button>
-            )}
-            {allowKyc && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenVendorStudio('kyc');
-                }}
-                className="w-full min-h-[44px] rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border-strong)] hover:bg-[var(--dropp-surface-alt)] text-[var(--dropp-text)] font-semibold text-sm transition-colors"
-              >
-                {t.profile.becomeVendorBtn}
               </button>
             )}
           </div>

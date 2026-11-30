@@ -14,6 +14,7 @@ import {
   Moon,
   Play,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Store,
@@ -52,6 +53,8 @@ import {
   isSuspendedVendor,
 } from '../utils/permissions';
 import { WalletAndOrdersPanel } from './WalletAndOrdersPanel';
+import { DEMO_MODE } from '../demo/config';
+import { DemoModeBadge } from './DemoModeBadge';
 
 interface ProfileScreenProps {
   t: DroppDictionary;
@@ -169,6 +172,7 @@ interface ProfileScreenProps {
   onMarkAllNotifsRead: () => void;
   onApplyReferralCode: (code: string) => Promise<boolean> | boolean;
   onSubmitAppRating: (stars: number) => void;
+  onResetDemo?: () => void;
 }
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
@@ -233,6 +237,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onMarkAllNotifsRead,
   onApplyReferralCode,
   onSubmitAppRating,
+  onResetDemo,
 }) => {
   const [internalTab, setInternalTab] = useState<
     'posts' | 'products' | 'info' | 'orders' | 'wallet' | 'notifs'
@@ -241,6 +246,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const setProfileTab = onSubTabChange ?? setInternalTab;
   const [showIosGuide, setShowIosGuide] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const [confirmResetDemo, setConfirmResetDemo] = useState(false);
 
   const activeShop = viewedShop;
   const myShop = useMemo(
@@ -302,6 +308,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   return (
     <div className="h-full overflow-y-auto bg-[var(--dropp-bg)] pb-28 lg:pb-12">
       <div className="max-w-2xl mx-auto px-4 pt-6 space-y-6">
+        {DEMO_MODE && (
+          <div className="flex justify-center">
+            <DemoModeBadge lang={lang} />
+          </div>
+        )}
         {activeShop && (
           <button
             type="button"
@@ -501,11 +512,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               </div>
             )}
 
-            {/* Quick Actions (Vendor Studio / KYC / Admin) */}
+            {/* Quick Actions (Vendor Studio / Admin) */}
             {(isApprovedVendor ||
               canViewOwnSalesOrders(session) ||
               isPendingVendor ||
-              canRequestVendorKyc(session) ||
               isAdminUser(session)) && (
               <div className="w-full flex flex-wrap justify-center gap-2 pt-1">
                 {isApprovedVendor && (
@@ -541,17 +551,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   </button>
                 )}
 
-                {canRequestVendorKyc(session) && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenVendorStudio('kyc')}
-                    className="min-h-[44px] px-4 rounded-xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] text-[var(--dropp-text)] text-xs font-semibold inline-flex items-center gap-2 transition-colors"
-                  >
-                    <Store className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
-                    <span>{t.profile.becomeVendorBtn}</span>
-                  </button>
-                )}
-
                 {isAdminUser(session) && (
                   <button
                     type="button"
@@ -571,31 +570,31 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setProfileTab('wallet')}
-                  className="p-4 rounded-2xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] hover:border-[var(--dropp-border-strong)] flex items-center justify-between text-left transition-colors"
+                  className="p-4 rounded-2xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] hover:border-[var(--dropp-border-strong)] flex items-center justify-between gap-3 text-left transition-colors"
                 >
-                  <div className="flex items-center gap-3">
-                    <Wallet className="w-5 h-5 text-[var(--dropp-accent)]" aria-hidden="true" />
-                    <div>
-                      <div className="text-xs text-[var(--dropp-muted)]">{t.profile.walletLabel}</div>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Wallet className="w-5 h-5 text-[var(--dropp-accent)] shrink-0" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <div className="text-xs text-[var(--dropp-muted)] truncate">{t.profile.walletLabel}</div>
                       <div className="text-base font-bold text-[var(--dropp-text)] tabular-nums">
                         {formatFcfa(session.walletBalanceFcfa)}
                       </div>
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0">
                     <span className="text-[10px] text-[var(--dropp-muted)] block">{t.profile.escrowLabel}</span>
                     <span className="text-xs font-bold text-[var(--dropp-text)] tabular-nums">{formatFcfa(session.pendingEscrowFcfa)}</span>
                   </div>
                 </button>
 
-                <div className="p-4 rounded-2xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] flex items-center justify-between">
-                  <div>
-                    <div className="text-xs text-[var(--dropp-muted)]">{t.profile.referralLabel}</div>
-                    <div className="text-sm font-bold text-[var(--dropp-text)] font-mono tracking-wide mt-0.5">
+                <div className="p-4 rounded-2xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs text-[var(--dropp-muted)] truncate">{t.profile.referralLabel}</div>
+                    <div className="text-sm font-bold text-[var(--dropp-text)] font-mono tracking-wide mt-0.5 truncate">
                       {session.referralCode}
                     </div>
                   </div>
-                  <span className="text-[11px] font-semibold text-[#FF5A1F] bg-[#FF5A1F]/10 px-2.5 py-1 rounded-lg">
+                  <span className="text-[11px] font-semibold text-[#FF5A1F] bg-[#FF5A1F]/10 px-2.5 py-1 rounded-lg shrink-0">
                     +{formatFcfa(REFERRAL_BONUS_FCFA)}
                   </span>
                 </div>
@@ -977,6 +976,59 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             >
               <Download className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
               <span>{t.actions.installApp}</span>
+            </button>
+          )}
+
+          {DEMO_MODE && onResetDemo && (
+            <div className="p-4 rounded-2xl bg-[var(--dropp-surface)] border border-amber-500/35 space-y-2.5">
+              {confirmResetDemo ? (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-[var(--dropp-text)]">
+                    {lang === 'en'
+                      ? 'Restore all sample balances, orders, posts, and messages?'
+                      : 'Restaurer les soldes, commandes, publications et messages de démonstration ?'}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmResetDemo(false);
+                        onResetDemo();
+                      }}
+                      className="flex-1 min-h-[40px] px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-black text-xs font-bold"
+                    >
+                      {lang === 'en' ? 'Confirm reset' : 'Confirmer'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmResetDemo(false)}
+                      className="flex-1 min-h-[40px] px-3 rounded-xl bg-[var(--dropp-surface-alt)] border border-[var(--dropp-border)] text-xs font-semibold text-[var(--dropp-text)]"
+                    >
+                      {t.actions.cancel}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetDemo(true)}
+                  className="w-full min-h-[44px] rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-700 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                >
+                  <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                  <span>{lang === 'en' ? 'Reset demo' : 'Réinitialiser la démo'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {!activeShop && session && canRequestVendorKyc(session) && (
+            <button
+              type="button"
+              onClick={() => onOpenVendorStudio('kyc')}
+              className="w-full min-h-[48px] rounded-2xl bg-[var(--dropp-surface)] border border-[var(--dropp-border-strong)] hover:border-[var(--dropp-accent)] text-[var(--dropp-text)] text-xs font-semibold flex items-center justify-center gap-2 transition-colors shadow-sm"
+            >
+              <Store className="w-4 h-4 text-[var(--dropp-accent)]" aria-hidden="true" />
+              <span>{t.profile.becomeVendorBtn}</span>
             </button>
           )}
         </section>

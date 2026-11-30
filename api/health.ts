@@ -2,6 +2,7 @@ import {
   firebaseConfig,
   getPaymentMode,
   hasAdminCredentialsConfigured,
+  resolveCloudinaryCredentials,
 } from './_lib/droppAuth.ts';
 
 export default async function handler(req: any, res: any) {
@@ -10,16 +11,21 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
+  const cloudinaryCreds = resolveCloudinaryCredentials();
+
   res.status(200).json({
     ok: true,
     paymentMode: getPaymentMode(),
     projectId: firebaseConfig.projectId,
     databaseId: firebaseConfig.firestoreDatabaseId || '(default)',
     adminConfigured: hasAdminCredentialsConfigured(),
-    cloudinaryConfigured: Boolean(
-      process.env.CLOUDINARY_CLOUD_NAME &&
-        process.env.CLOUDINARY_API_KEY &&
-        process.env.CLOUDINARY_API_SECRET
-    ),
+    cloudinaryConfigured: cloudinaryCreds.configured,
+    cloudinary: {
+      configured: cloudinaryCreds.configured,
+      cloudName: cloudinaryCreds.cloudName || null,
+      source: cloudinaryCreds.source,
+      hasApiKey: Boolean(cloudinaryCreds.apiKey),
+      hasApiSecret: Boolean(cloudinaryCreds.apiSecret),
+    },
   });
 }

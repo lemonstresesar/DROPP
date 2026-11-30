@@ -218,6 +218,7 @@ export default function App() {
     applyReferralCode,
     submitAppRating,
     signOutUser,
+    resetDemo,
     paymentMode,
     callApiWithAuth,
   } = useDroppState(isOnline);
@@ -688,7 +689,7 @@ export default function App() {
       )}
 
       {/* Main Content Area */}
-      <main className="flex-1 relative h-full overflow-hidden">
+      <main className="flex-1 relative h-full overflow-hidden flex flex-col">
         {(actionError || uiNotice || (firebaseUid && profileError && !session)) && (
           <div className="absolute top-14 lg:top-4 right-4 left-4 lg:left-auto lg:max-w-md z-40 space-y-2">
             {firebaseUid && profileError && !session && (
@@ -740,8 +741,8 @@ export default function App() {
           appRoute !== 'admin' &&
           dismissedAnnouncementKey !==
             `${platformSettings.announcement.title}:${platformSettings.announcement.message}` && (
-            <div className="absolute top-2 left-3 right-3 lg:left-6 lg:right-6 z-30 pointer-events-none flex justify-center">
-              <div className="pointer-events-auto max-w-2xl w-full px-3.5 py-2.5 rounded-2xl bg-[var(--dropp-elevated)]/95 border border-[#FF5A1F]/50 shadow-xl flex items-center justify-between gap-3 text-xs backdrop-blur-md">
+            <div className="shrink-0 z-20 px-3 pt-2 lg:px-6 flex justify-center bg-[var(--dropp-bg)]">
+              <div className="max-w-2xl w-full px-3.5 py-2 rounded-2xl bg-[var(--dropp-elevated)] border border-[#FF5A1F]/45 shadow-sm flex items-center justify-between gap-3 text-xs">
                 <div className="flex items-start gap-2 min-w-0">
                   <Megaphone className="w-4 h-4 text-[#FF5A1F] shrink-0 mt-0.5" aria-hidden="true" />
                   <div className="min-w-0">
@@ -770,6 +771,8 @@ export default function App() {
               </div>
             </div>
           )}
+
+        <div className="flex-1 min-h-0 relative overflow-hidden">
 
         {appRoute === 'admin' && (
           !authReady || profileLoading ? (
@@ -1085,9 +1088,18 @@ export default function App() {
               onMarkAllNotifsRead={markAllNotifsRead}
               onApplyReferralCode={applyReferralCode}
               onSubmitAppRating={submitAppRating}
+              onResetDemo={() => {
+                resetDemo();
+                setProfileSubTab('posts');
+                setViewedShopId(null);
+                setSelectedPostId(null);
+                setShowAuthModal(false);
+                navigateTo('feed', { replace: true });
+              }}
             />
           </Suspense>
         )}
+        </div>
       </main>
 
       {/* Mobile Navigation Bar (hidden on full-screen Admin / Vendor workspaces) */}
@@ -1344,7 +1356,19 @@ export default function App() {
 
       {showAuthModal && (
         <Suspense fallback={null}>
-          <AuthModal t={t} onClose={() => setShowAuthModal(false)} />
+          <AuthModal
+            t={t}
+            lang={lang}
+            onResetDemo={() => {
+              resetDemo();
+              setProfileSubTab('posts');
+              setViewedShopId(null);
+              setSelectedPostId(null);
+              setShowAuthModal(false);
+              navigateTo('feed', { replace: true });
+            }}
+            onClose={() => setShowAuthModal(false)}
+          />
         </Suspense>
       )}
     </div>

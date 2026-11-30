@@ -31,6 +31,7 @@ import {
   isShopStoryActive,
 } from '../utils/commerce';
 import { canBuy, canLikeAndComment, isSuspendedVendor } from '../utils/permissions';
+import { DemoModeBadge } from './DemoModeBadge';
 
 interface FeedScreenProps {
   t: DroppDictionary;
@@ -325,122 +326,132 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
 
   return (
     <div className="relative w-full h-full flex items-center justify-center bg-[var(--dropp-bg)]">
-      {/* Top Floating Navigation Tabs + Search */}
-      <header className="absolute top-0 left-1/2 -translate-x-1/2 w-full lg:max-w-[410px] lg:top-4 z-30 flex items-center justify-between px-4 pt-3 pb-2 bg-gradient-to-b from-black/80 via-black/35 to-transparent pointer-events-none">
-        <div className="shrink-0 flex items-center gap-1 pointer-events-auto">
-          {onToggleMute && (
+      {/* Top Floating Navigation Stack: Tabs + Demo Badge + Stories */}
+      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full lg:max-w-[410px] lg:top-4 z-30 pointer-events-none flex flex-col">
+        <header className="flex items-center justify-between px-4 pt-3 pb-1.5 bg-gradient-to-b from-black/80 via-black/35 to-transparent pointer-events-none">
+          <div className="shrink-0 flex items-center gap-1 pointer-events-auto">
+            {onToggleMute && (
+              <button
+                type="button"
+                onClick={onToggleMute}
+                aria-label={videoMuted ? 'Activer le son' : 'Couper le son'}
+                className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-full text-white hover:bg-white/10 transition-colors"
+              >
+                {videoMuted ? (
+                  <VolumeX className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-[#FF5A1F]" aria-hidden="true" />
+                )}
+              </button>
+            )}
             <button
               type="button"
-              onClick={onToggleMute}
-              aria-label={videoMuted ? 'Activer le son' : 'Couper le son'}
-              className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-full text-white hover:bg-white/10 transition-colors"
+              onClick={() => setPlaybackRate((r) => (r === 1 ? 1.5 : r === 1.5 ? 2 : 1))}
+              aria-label={`Vitesse ${playbackRate}x`}
+              className="min-w-[32px] min-h-[32px] px-1.5 rounded-lg text-[11px] font-bold text-white/90 hover:bg-white/10 tabular-nums"
             >
-              {videoMuted ? (
-                <VolumeX className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <Volume2 className="w-4 h-4 text-[#FF5A1F]" aria-hidden="true" />
+              {playbackRate}x
+            </button>
+            {(dataSaver || isSlowNetwork) && (
+              <span
+                title={t.network.dataSaverHint}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#F5A524]"
+              >
+                <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">480p</span>
+              </span>
+            )}
+          </div>
+
+          <nav
+            aria-label="Flux"
+            className="flex items-center gap-5 pointer-events-auto"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setSubTab('following');
+                setActiveIndex(0);
+              }}
+              className={`min-h-[44px] px-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 relative ${
+                subTab === 'following' ? 'text-white' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              {t.feed.following}
+              {subTab === 'following' && (
+                <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-0.5 bg-[#FF5A1F] rounded-full" />
               )}
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setPlaybackRate((r) => (r === 1 ? 1.5 : r === 1.5 ? 2 : 1))}
-            aria-label={`Vitesse ${playbackRate}x`}
-            className="min-w-[32px] min-h-[32px] px-1.5 rounded-lg text-[11px] font-bold text-white/90 hover:bg-white/10 tabular-nums"
-          >
-            {playbackRate}x
-          </button>
-          {(dataSaver || isSlowNetwork) && (
-            <span
-              title={t.network.dataSaverHint}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#F5A524]"
+
+            <button
+              type="button"
+              onClick={() => {
+                setSubTab('foryou');
+                setActiveIndex(0);
+              }}
+              className={`min-h-[44px] px-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 relative ${
+                subTab === 'foryou' ? 'text-white' : 'text-zinc-400 hover:text-white'
+              }`}
             >
-              <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">480p</span>
-            </span>
-          )}
+              {t.feed.forYou}
+              {subTab === 'foryou' && (
+                <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-0.5 bg-[#FF5A1F] rounded-full" />
+              )}
+            </button>
+          </nav>
+
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            aria-label={t.feed.searchPlaceholder}
+            className="pointer-events-auto min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-white hover:bg-white/10 transition-colors"
+          >
+            <Search className="w-5 h-5" aria-hidden="true" />
+          </button>
+        </header>
+
+        <div className="flex justify-center pb-1">
+          <DemoModeBadge
+            lang={lang}
+            compact
+            className="pointer-events-auto shadow-sm backdrop-blur-md bg-black/60 !text-amber-300 !border-amber-400/50"
+          />
         </div>
 
-        <nav
-          aria-label="Flux"
-          className="flex items-center gap-5 pointer-events-auto"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setSubTab('following');
-              setActiveIndex(0);
-            }}
-            className={`min-h-[44px] px-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 relative ${
-              subTab === 'following' ? 'text-white' : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            {t.feed.following}
-            {subTab === 'following' && (
-              <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-0.5 bg-[#FF5A1F] rounded-full" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setSubTab('foryou');
-              setActiveIndex(0);
-            }}
-            className={`min-h-[44px] px-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 relative ${
-              subTab === 'foryou' ? 'text-white' : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            {t.feed.forYou}
-            {subTab === 'foryou' && (
-              <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-0.5 bg-[#FF5A1F] rounded-full" />
-            )}
-          </button>
-        </nav>
-
-        <button
-          type="button"
-          onClick={onOpenSearch}
-          aria-label={t.feed.searchPlaceholder}
-          className="pointer-events-auto min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-white hover:bg-white/10 transition-colors"
-        >
-          <Search className="w-5 h-5" aria-hidden="true" />
-        </button>
-      </header>
-
-      {/* Stories Bar inside "Abonnements" */}
-      {subTab === 'following' && followedStories.length > 0 && (
-        <div className="absolute top-14 lg:top-18 left-1/2 -translate-x-1/2 w-full lg:max-w-[410px] z-20 px-4 py-1.5 pointer-events-none">
-          <div className="pointer-events-auto flex items-center gap-3.5 overflow-x-auto no-scrollbar">
-            {followedStories.map((shop) => (
-              <button
-                key={shop.shopId}
-                type="button"
-                onClick={() => onOpenStory(shop)}
-                className="flex flex-col items-center gap-1 shrink-0 min-w-[56px]"
-              >
-                <span
-                  style={{ background: 'var(--dropp-gradient)' }}
-                  className="w-12 h-12 rounded-full p-0.5 shadow-md"
+        {/* Stories Bar inside "Abonnements" */}
+        {subTab === 'following' && followedStories.length > 0 && (
+          <div className="px-4 py-1.5 pointer-events-none">
+            <div className="pointer-events-auto flex items-center gap-3.5 overflow-x-auto no-scrollbar">
+              {followedStories.map((shop) => (
+                <button
+                  key={shop.shopId}
+                  type="button"
+                  onClick={() => onOpenStory(shop)}
+                  className="flex flex-col items-center gap-1 shrink-0 min-w-[56px]"
                 >
-                  <img
-                    src={buildCloudinaryMediaUrl(shop.avatarUrl, {
-                      dataSaver,
-                      isThumbnail: true,
-                    })}
-                    alt={shop.name}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full rounded-full object-cover border-2 border-black"
-                  />
-                </span>
-                <span className="text-[11px] font-medium text-white drop-shadow whitespace-nowrap">
-                  {shop.name.split(' ')[0]}
-                </span>
-              </button>
-            ))}
+                  <span
+                    style={{ background: 'var(--dropp-gradient)' }}
+                    className="w-12 h-12 rounded-full p-0.5 shadow-md"
+                  >
+                    <img
+                      src={buildCloudinaryMediaUrl(shop.avatarUrl, {
+                        dataSaver,
+                        isThumbnail: true,
+                      })}
+                      alt={shop.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full rounded-full object-cover border-2 border-black"
+                    />
+                  </span>
+                  <span className="text-[11px] font-medium text-white drop-shadow whitespace-nowrap">
+                    {shop.name.split(' ')[0]}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Tombstone / Loading / Error / Empty Catalog / Empty Following States */}
       {tombstoneDirectPost ? (
@@ -890,6 +901,11 @@ const VideoElement: React.FC<VideoElementProps> = ({
   onReady,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [effectiveSrc, setEffectiveSrc] = useState(src);
+
+  useEffect(() => {
+    setEffectiveSrc(src);
+  }, [src]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -913,18 +929,23 @@ const VideoElement: React.FC<VideoElementProps> = ({
     } else {
       el.pause();
     }
-  }, [shouldPlay]);
+  }, [shouldPlay, effectiveSrc]);
 
   return (
     <video
       ref={videoRef}
-      src={src}
+      src={effectiveSrc}
       poster={poster}
       muted={muted}
       loop
       playsInline
       preload={shouldPlay ? 'auto' : 'metadata'}
       onLoadedData={onReady}
+      onError={() => {
+        if (effectiveSrc !== '/videos/wax.mp4') {
+          setEffectiveSrc('/videos/wax.mp4');
+        }
+      }}
       className="absolute inset-0 w-full h-full object-cover"
     />
   );

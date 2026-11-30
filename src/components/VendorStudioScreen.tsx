@@ -56,6 +56,7 @@ import {
   isSuspendedVendor,
 } from '../utils/permissions';
 import { VendorCameraRecorder } from './VendorCameraRecorder';
+import { DemoModeBadge } from './DemoModeBadge';
 
 export type VendorStudioTab =
   | 'publish'
@@ -764,7 +765,10 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
               <span>{t.vendor.backToProfile}</span>
             </button>
             <div>
-              <h1 className="text-lg font-bold text-[var(--dropp-text)]">{t.vendor.studioTitle}</h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg font-bold text-[var(--dropp-text)]">{t.vendor.studioTitle}</h1>
+                <DemoModeBadge lang={t.actions.close === 'Close' ? 'en' : 'fr'} compact />
+              </div>
               {myShop && (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--dropp-muted)]">
                   <Store className="w-3.5 h-3.5 text-[var(--dropp-accent)]" aria-hidden="true" />
@@ -1686,7 +1690,21 @@ export const VendorStudioScreen: React.FC<VendorStudioScreenProps> = ({
                         </div>
                       </div>
                       <span className="text-xs font-semibold text-[var(--dropp-accent)]">
-                        {order.status}
+                        {order.status === 'awaiting_payment'
+                          ? t.orders.statusAwaitingPayment
+                          : order.status === 'pending'
+                            ? t.orders.statusPending
+                            : order.status === 'confirmed'
+                              ? t.orders.statusConfirmed
+                              : order.status === 'delivering'
+                                ? t.orders.statusDelivering
+                                : order.status === 'delivered'
+                                  ? t.orders.statusDelivered
+                                  : order.status === 'cancelled'
+                                    ? t.orders.statusCancelled
+                                    : order.status === 'disputed'
+                                      ? t.orders.statusDisputed
+                                      : order.status}
                       </span>
                     </div>
 

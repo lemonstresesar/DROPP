@@ -22,17 +22,6 @@
       ]
     }
   ],
-  "functions": {
-    "api/**/*.ts": {
-      "includeFiles": "firebase-applet-config.json"
-    }
-  },
-  "crons": [
-    {
-      "path": "/api/cron/escrow",
-      "schedule": "0 3 * * *"
-    }
-  ],
   "rewrites": [
     {
       "source": "/((?!api/|assets/|videos/|manifest\\.webmanifest$|sw\\.js$|.*\\..*).*)",

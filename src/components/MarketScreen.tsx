@@ -34,6 +34,8 @@ import {
   MAX_COMPARATOR_ITEMS,
 } from '../utils/commerce';
 import { canBuy, canCreateRfq, canRespondToRfq } from '../utils/permissions';
+import { DEMO_MODE } from '../demo/config';
+import { DemoModeBadge } from './DemoModeBadge';
 
 interface MarketScreenProps {
   t: DroppDictionary;
@@ -350,9 +352,12 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
         {/* Compact Top Header: Title + RFQ + Cart */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div>
-            <h1 className="text-xl font-bold text-[var(--dropp-text)] tracking-tight">
-              {t.market.title}
-            </h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl font-bold text-[var(--dropp-text)] tracking-tight">
+                {t.market.title}
+              </h1>
+              <DemoModeBadge lang={t.actions.close === 'Close' ? 'en' : 'fr'} compact />
+            </div>
             <p className="text-xs text-[var(--dropp-muted)]">
               {t.market.subtitle} · {filtered.length} {t.market.resultsCount}
             </p>
@@ -405,6 +410,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
               className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-[var(--dropp-surface)] border border-[var(--dropp-border)] text-sm text-[var(--dropp-text)] placeholder:text-[var(--dropp-muted)] focus:outline-none focus:border-[var(--dropp-accent)]"
             />
           </div>
+          {!DEMO_MODE && (
           <button
             type="button"
             onClick={() => {
@@ -425,6 +431,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
             <Camera className="w-4 h-4" aria-hidden="true" />
             <span className="hidden sm:inline">{t.market.visualSearchBtn}</span>
           </button>
+          )}
           <button
             type="button"
             onClick={() => setFiltersDrawerOpen(true)}
@@ -893,7 +900,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
       )}
 
       {/* Visual Search AI Modal */}
-      {visualSearchOpen && (
+      {!DEMO_MODE && visualSearchOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
           onClick={() => setVisualSearchOpen(false)}

@@ -61,6 +61,34 @@ import {
   isSuspendedVendor,
 } from '../utils/permissions';
 import { getFirebaseServices } from '../lib/firebase';
+import { DEMO_MODE } from '../demo/config';
+import { DEMO_ACCOUNTS } from '../demo/seed';
+import {
+  getActiveDemoUid,
+  getDemoStorageWarning,
+  resetDemoDatabase,
+  subscribeDemoStore,
+} from '../demo/store';
+import {
+  demoAcceptRfqOffer,
+  demoAddProductReview,
+  demoCallApi,
+  demoCreateRfq,
+  demoMarkAllNotifsRead,
+  demoMarkNotificationRead,
+  demoOpenOrCreateConversation,
+  demoPublishVendorPost,
+  demoPublishVendorStory,
+  demoRespondToDealOffer,
+  demoSendMessage,
+  demoSignOut,
+  demoSubmitRfqOffer,
+  demoSubmitVendorKyc,
+  demoSyncSocialQueueItem,
+  demoToggleCommentLike,
+  demoUpdateProfileAvatar,
+  getScopedDemoSnapshot,
+} from '../demo/api';
 
 const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   commissionPercent: 5,
@@ -443,8 +471,65 @@ export function useDroppState(isOnline: boolean) {
   const [profileError, setProfileError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [paymentMode, setPaymentMode] = useState<'sandbox' | 'live'>('sandbox');
+  const shownDemoQuotaWarningRef = useRef(false);
+
+  const applyDemoSnapshot = useCallback(() => {
+    if (!DEMO_MODE) return;
+    const activeUid = getActiveDemoUid();
+    const snap = getScopedDemoSnapshot(activeUid);
+    setFirebaseUid(snap.session?.uid || null);
+    setSession(snap.session);
+    setPlatformSettings(snap.platformSettings);
+    setContainerArrivals(snap.containerArrivals);
+    setPromos(snap.promos);
+    setShops(snap.shops);
+    setPosts(snap.posts);
+    setLikedIds(snap.likedIds);
+    setBookmarkedIds(snap.bookmarkedIds);
+    setFollowedShopIds(snap.followedShopIds);
+    setOrders(snap.orders);
+    setDisputes(snap.disputes);
+    setTransactions(snap.transactions);
+    setWithdrawalRequests(snap.withdrawalRequests);
+    setNotifications(snap.notifications);
+    setConversations(snap.conversations);
+    setRfqs(snap.rfqs);
+    setKycApplications(snap.kycApplications);
+    setCommentsByPost((prev) => {
+      const next: Record<string, PostComment[]> = {};
+      const keys = new Set([...Object.keys(prev), ...Object.keys(snap.commentsByPost)]);
+      for (const postId of keys) {
+        const remote = snap.commentsByPost[postId] || [];
+        const localUnsent = (prev[postId] || []).filter(
+          (c) =>
+            (c.deliveryStatus === 'pending' || c.deliveryStatus === 'failed') &&
+            !remote.some((rc) => rc.commentId === c.commentId)
+        );
+        next[postId] = [...localUnsent, ...remote];
+      }
+      return next;
+    });
+    setReviewsByPost(snap.reviewsByPost);
+    setAdminUsers(snap.adminUsers);
+    setAuditLogs(snap.auditLogs);
+    setCatalogLoading(false);
+    setCatalogError(null);
+    setProfileLoading(false);
+    setProfileError(null);
+    setAuthReady(true);
+
+    const quotaWarning = getDemoStorageWarning();
+    if (quotaWarning && !shownDemoQuotaWarningRef.current) {
+      shownDemoQuotaWarningRef.current = true;
+      setActionError(quotaWarning);
+    }
+  }, []);
 
   useEffect(() => {
+    if (DEMO_MODE) {
+      setPaymentMode('sandbox');
+      return;
+    }
     let active = true;
     fetch('/api/health')
       .then((r) => (r.ok ? r.json() : null))
@@ -559,6 +644,10 @@ export function useDroppState(isOnline: boolean) {
   );
 
   const retryProfileLoad = useCallback(async () => {
+    if (DEMO_MODE) {
+      applyDemoSnapshot();
+      return;
+    }
     try {
       const { auth } = await getFirebaseServices();
       if (auth.currentUser) {
@@ -569,17 +658,24 @@ export function useDroppState(isOnline: boolean) {
         err instanceof Error ? err.message : 'Erreur lors du rechargement du profil.'
       );
     }
-  }, [fetchServerSession]);
+  }, [applyDemoSnapshot, fetchServerSession]);
 
   const retryCatalogLoad = useCallback(() => {
+    if (DEMO_MODE) {
+      applyDemoSnapshot();
+      return;
+    }
     setCatalogReloadKey((k) => k + 1);
-  }, []);
+  }, [applyDemoSnapshot]);
 
   const callApiWithAuth = useCallback(
     async <T = Record<string, unknown>>(
       url: string,
       init: RequestInit = {}
     ): Promise<{ ok: boolean; status: number; data?: T; error?: string }> => {
+      if (DEMO_MODE) {
+        return demoCallApi<T>(url, init);
+      }
       try {
         const { auth } = await getFirebaseServices();
         const token = await auth.currentUser?.getIdToken();
@@ -641,8 +737,13 @@ export function useDroppState(isOnline: boolean) {
     }
   }, [callApiWithAuth]);
 
-  // Firebase Auth state listener
+  // Firebase Auth state listener (or in-browser Demo store subscription)
   useEffect(() => {
+    if (DEMO_MODE) {
+      applyDemoSnapshot();
+      return subscribeDemoStore(applyDemoSnapshot);
+    }
+
     let active = true;
     let unsubscribe: (() => void) | undefined;
 
@@ -684,10 +785,14 @@ export function useDroppState(isOnline: boolean) {
       clearTimeout(idleTimer);
       unsubscribe?.();
     };
-  }, [fetchServerSession]);
+  }, [applyDemoSnapshot, fetchServerSession]);
 
   // Real-time public & role-scoped Catalog (Shops + Posts) from Firestore
   useEffect(() => {
+    if (DEMO_MODE) {
+      setCatalogLoading(false);
+      return;
+    }
     let active = true;
     const unsubs: Array<() => void> = [];
 
@@ -926,6 +1031,7 @@ export function useDroppState(isOnline: boolean) {
 
   // Real-time User-scoped Firestore Listeners (Profile role watch, Wallet, Bookmarks, Following, Orders, Disputes, KYC, Chats, RFQs)
   useEffect(() => {
+    if (DEMO_MODE) return;
     if (!session?.uid) {
       setLikedIds([]);
       setBookmarkedIds([]);
@@ -1488,6 +1594,7 @@ export function useDroppState(isOnline: boolean) {
 
   // Load user's existing post likes from Firestore when posts/user change
   useEffect(() => {
+    if (DEMO_MODE) return;
     if (!session?.uid || isAdminUser(session) || posts.length === 0) {
       if (!session?.uid) setLikedIds([]);
       return;
@@ -1523,7 +1630,7 @@ export function useDroppState(isOnline: boolean) {
 
   // Real-time comments listener for active CommentsSheet post
   useEffect(() => {
-    if (!activeCommentsPostId) return;
+    if (DEMO_MODE || !activeCommentsPostId) return;
     let active = true;
     let unsub: (() => void) | undefined;
 
@@ -1587,7 +1694,7 @@ export function useDroppState(isOnline: boolean) {
 
   // Real-time reviews listener for active ProductDetailSheet post
   useEffect(() => {
-    if (!activeReviewsPostId) return;
+    if (DEMO_MODE || !activeReviewsPostId) return;
     let active = true;
     let unsub: (() => void) | undefined;
 
@@ -1643,6 +1750,10 @@ export function useDroppState(isOnline: boolean) {
     async (action: QueuedAction, currentSession: UserSession | null): Promise<boolean> => {
       if (!navigator.onLine) return false;
       if (!currentSession || !canLikeAndComment(currentSession)) return false;
+
+      if (DEMO_MODE) {
+        return demoSyncSocialQueueItem(action, currentSession.uid);
+      }
 
       try {
         const [{ db }, { doc, setDoc, deleteDoc, serverTimestamp }] = await Promise.all([
@@ -1761,6 +1872,13 @@ export function useDroppState(isOnline: boolean) {
       });
       if (!viewedPostsSessionRef.current.has(postId) && navigator.onLine) {
         viewedPostsSessionRef.current.add(postId);
+        if (DEMO_MODE) {
+          void demoCallApi('/api/commerce/action', {
+            method: 'POST',
+            body: JSON.stringify({ action: 'record_post_engagement', postId, kind: 'view' }),
+          });
+          return;
+        }
         void fetch('/api/commerce/action', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1776,6 +1894,13 @@ export function useDroppState(isOnline: boolean) {
       prev.map((p) => (p.postId === postId ? { ...p, sharesCount: p.sharesCount + 1 } : p))
     );
     if (navigator.onLine) {
+      if (DEMO_MODE) {
+        void demoCallApi('/api/commerce/action', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'record_post_engagement', postId, kind: 'share' }),
+        });
+        return;
+      }
       void fetch('/api/commerce/action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1984,6 +2109,11 @@ export function useDroppState(isOnline: boolean) {
         ),
       }));
 
+      if (DEMO_MODE) {
+        demoToggleCommentLike(session.uid, postId, commentId);
+        return;
+      }
+
       try {
         const [{ db }, { doc, updateDoc }] = await Promise.all([
           getFirebaseServices(),
@@ -2037,6 +2167,10 @@ export function useDroppState(isOnline: boolean) {
       }
     ) => {
       if (!session || !canLikeAndComment(session) || !comment.trim()) return;
+      if (DEMO_MODE) {
+        demoAddProductReview(session.uid, postId, rating, comment, extra);
+        return;
+      }
       const reviewId = `rev-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const isVerifiedPurchase = orders.some(
         (o) =>
@@ -2686,6 +2820,13 @@ export function useDroppState(isOnline: boolean) {
   const updateProfileAvatar = useCallback(
     async (avatarUrl: string): Promise<boolean> => {
       if (!session || !avatarUrl.trim()) return false;
+      if (DEMO_MODE) {
+        const ok = demoUpdateProfileAvatar(session.uid, avatarUrl);
+        if (ok) {
+          setSession((prev) => (prev ? { ...prev, avatarUrl: avatarUrl.trim() } : prev));
+        }
+        return ok;
+      }
       try {
         const [{ db }, { doc, updateDoc, serverTimestamp }] = await Promise.all([
           getFirebaseServices(),
@@ -2725,6 +2866,9 @@ export function useDroppState(isOnline: boolean) {
       if (!session.emailVerified) {
         setActionError('Confirmez votre e-mail pour démarrer une discussion.');
         return null;
+      }
+      if (DEMO_MODE) {
+        return demoOpenOrCreateConversation(session.uid, shop, initialText);
       }
       const existing = conversations.find((c) => c.shopId === shop.shopId);
       if (existing) {
@@ -2825,6 +2969,10 @@ export function useDroppState(isOnline: boolean) {
       }
     ) => {
       if (!session || !canSendMessage(session)) return;
+      if (DEMO_MODE) {
+        demoSendMessage(session.uid, conversationId, payload);
+        return;
+      }
       const targetConv = conversations.find((c) => c.conversationId === conversationId);
       if (!targetConv) return;
       const vendorOwnerId =
@@ -2881,6 +3029,27 @@ export function useDroppState(isOnline: boolean) {
   const respondToDealOffer = useCallback(
     async (conversationId: string, messageId: string, decision: 'accepted' | 'declined') => {
       if (!session || !canBuy(session)) return;
+      if (DEMO_MODE) {
+        const updatedOffer = demoRespondToDealOffer(session.uid, conversationId, messageId, decision);
+        if (decision === 'accepted' && updatedOffer) {
+          const shop = shops.find((s) => s.shopId === updatedOffer.shopId);
+          addToCartPreview({
+            postId: updatedOffer.postId || `offer-${updatedOffer.offerId}`,
+            shopId: updatedOffer.shopId,
+            shopName: updatedOffer.shopName,
+            shopCity: shop?.city || 'Douala',
+            title: `${updatedOffer.productTitle} (Offre négociée)`,
+            variantId: updatedOffer.offerId,
+            variantLabel: `Lot négocié · ${updatedOffer.qty} pcs`,
+            qty: updatedOffer.qty,
+            unitPriceFcfa: updatedOffer.unitPriceFcfa,
+            posterUrl: shop?.avatarUrl || posts[0]?.posterUrl || '',
+            acceptedOfferId: messageId,
+            conversationId,
+          });
+        }
+        return;
+      }
       const conv = conversations.find((c) => c.conversationId === conversationId);
       const targetMsg = conv?.messages.find((m) => m.messageId === messageId);
       if (!conv || !targetMsg?.offer) return;
@@ -2936,6 +3105,10 @@ export function useDroppState(isOnline: boolean) {
       supplySource?: 'local_48h' | 'import_container' | 'any';
     }) => {
       if (!session || !canCreateRfq(session)) return;
+      if (DEMO_MODE) {
+        demoCreateRfq(session.uid, payload);
+        return;
+      }
       const rfqId = `RFQ-${Date.now().toString().slice(-5)}`;
       try {
         const [{ db }, { doc, setDoc, serverTimestamp }] = await Promise.all([
@@ -2978,6 +3151,11 @@ export function useDroppState(isOnline: boolean) {
         setActionError('Seul un vendeur approuvé peut répondre à un devis.');
         return;
       }
+      if (DEMO_MODE) {
+        const r = demoSubmitRfqOffer(session.uid, rfqId, unitPriceFcfa, deliveryDays, message);
+        if (!r.ok && r.error) setActionError(r.error);
+        return;
+      }
       const myShop = shops.find(
         (s) => s.shopId === session.shopId || s.ownerId === session.uid
       );
@@ -3018,6 +3196,26 @@ export function useDroppState(isOnline: boolean) {
   const acceptRfqOffer = useCallback(
     async (rfqId: string, offerId: string) => {
       if (!session || !canBuy(session)) return;
+      if (DEMO_MODE) {
+        const res = demoAcceptRfqOffer(session.uid, rfqId, offerId);
+        if (!res) return;
+        const shop = shops.find((s) => s.shopId === res.offer.shopId);
+        addToCartPreview({
+          postId: `rfq-${rfqId}`,
+          shopId: res.offer.shopId,
+          shopName: res.offer.shopName,
+          shopCity: shop?.city || 'Douala',
+          title: `${res.rfq.title} (Devis ${rfqId})`,
+          variantId: offerId,
+          variantLabel: `Devis accepté · ${res.rfq.quantity} pcs`,
+          qty: res.rfq.quantity,
+          unitPriceFcfa: res.offer.unitPriceFcfa,
+          posterUrl: res.rfq.photoUrl || shop?.avatarUrl || posts[0]?.posterUrl || '',
+          acceptedOfferId: offerId,
+          rfqId,
+        });
+        return;
+      }
       const targetRfq = rfqs.find((r) => r.rfqId === rfqId);
       const targetOffer = targetRfq?.offers.find((o) => o.offerId === offerId);
       if (!targetRfq || !targetOffer) return;
@@ -3083,6 +3281,15 @@ export function useDroppState(isOnline: boolean) {
         );
         return false;
       }
+      if (DEMO_MODE) {
+        const res = demoSubmitVendorKyc(session.uid, payload);
+        if (!res.ok) {
+          if (res.error) setActionError(res.error);
+          return false;
+        }
+        applyDemoSnapshot();
+        return true;
+      }
       const applicationId = `KYC-${Date.now().toString().slice(-6)}`;
       try {
         const [{ auth, db }, { doc, setDoc, serverTimestamp }] = await Promise.all([
@@ -3115,7 +3322,7 @@ export function useDroppState(isOnline: boolean) {
         return false;
       }
     },
-    [fetchServerSession, session]
+    [applyDemoSnapshot, fetchServerSession, session]
   );
 
   const publishVendorPost = useCallback(
@@ -3142,6 +3349,14 @@ export function useDroppState(isOnline: boolean) {
       if (!session || !canPublishPostOrStory(session)) {
         setActionError('Seul un vendeur approuvé non suspendu peut publier.');
         return false;
+      }
+      if (DEMO_MODE) {
+        const res = demoPublishVendorPost(session.uid, payload);
+        if (!res.ok) {
+          if (res.error) setActionError(res.error);
+          return false;
+        }
+        return true;
       }
       const myShop = shops.find(
         (s) => s.shopId === session.shopId || s.ownerId === session.uid
@@ -3497,6 +3712,14 @@ export function useDroppState(isOnline: boolean) {
         setActionError('Seul un vendeur approuvé non suspendu peut publier une story.');
         return false;
       }
+      if (DEMO_MODE) {
+        const res = demoPublishVendorStory(session.uid, storyText, mediaUrl, linkedPostId);
+        if (!res.ok) {
+          if (res.error) setActionError(res.error);
+          return false;
+        }
+        return true;
+      }
       const myShop = shops.find(
         (s) => s.shopId === session.shopId || s.ownerId === session.uid
       );
@@ -3832,6 +4055,10 @@ export function useDroppState(isOnline: boolean) {
     setNotifications((prev) =>
       prev.map((n) => (n.notifId === notifId ? { ...n, read: true } : n))
     );
+    if (DEMO_MODE) {
+      demoMarkNotificationRead(notifId);
+      return;
+    }
     const target = notifications.find((n) => n.notifId === notifId);
     if (target?.userId) {
       try {
@@ -3849,6 +4076,10 @@ export function useDroppState(isOnline: boolean) {
   const markAllNotifsRead = useCallback(async () => {
     const unreadRemote = notifications.filter((n) => !n.read && n.userId);
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    if (DEMO_MODE) {
+      if (session?.uid) demoMarkAllNotifsRead(session.uid);
+      return;
+    }
     if (unreadRemote.length > 0) {
       try {
         const [{ db }, { doc, writeBatch }] = await Promise.all([
@@ -3864,7 +4095,7 @@ export function useDroppState(isOnline: boolean) {
         // Ignore transient offline errors
       }
     }
-  }, [notifications]);
+  }, [notifications, session?.uid]);
 
   const applyReferralCode = useCallback(
     async (code: string): Promise<boolean> => {
@@ -3899,11 +4130,15 @@ export function useDroppState(isOnline: boolean) {
       removeStorageKey(userQueueKey(uidToClear));
       removeStorageKey(userRecentKey(uidToClear));
     }
-    const [{ auth }, { signOut }] = await Promise.all([
-      getFirebaseServices(),
-      import('firebase/auth'),
-    ]);
-    await signOut(auth);
+    if (DEMO_MODE) {
+      demoSignOut();
+    } else {
+      const [{ auth }, { signOut }] = await Promise.all([
+        getFirebaseServices(),
+        import('firebase/auth'),
+      ]);
+      await signOut(auth);
+    }
     setFirebaseUid(null);
     setSession(null);
     setProfileError(null);
@@ -3925,6 +4160,27 @@ export function useDroppState(isOnline: boolean) {
     setOfflineQueue([]);
     setRecentlyViewedIds([]);
   }, [firebaseUid]);
+
+  const resetDemo = useCallback(() => {
+    if (!DEMO_MODE) return;
+    for (const acc of DEMO_ACCOUNTS) {
+      removeStorageKey(userCartKey(acc.uid));
+      removeStorageKey(userQueueKey(acc.uid));
+      removeStorageKey(userRecentKey(acc.uid));
+    }
+    removeStorageKey(userCartKey('guest'));
+    removeStorageKey(userQueueKey('guest'));
+    removeStorageKey(userRecentKey('guest'));
+    shownDemoQuotaWarningRef.current = false;
+    viewedPostsSessionRef.current.clear();
+    setCartItems([]);
+    setOfflineQueue([]);
+    setRecentlyViewedIds([]);
+    setActionError(null);
+    setProfileError(null);
+    resetDemoDatabase();
+    applyDemoSnapshot();
+  }, [applyDemoSnapshot]);
 
   return {
     lang,
@@ -4039,5 +4295,6 @@ export function useDroppState(isOnline: boolean) {
     applyReferralCode,
     submitAppRating,
     signOutUser,
+    resetDemo,
   };
 }
